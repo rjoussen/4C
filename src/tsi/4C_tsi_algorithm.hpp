@@ -182,9 +182,9 @@ namespace TSI
         std::shared_ptr<const Core::LinAlg::Vector<double>> temp_res = nullptr);
 
     /*!
-     * @brief Apply the current structural displacements and velocities on the thermo
-     * discretization and hand the mechanical heat source at the current state of the structure to
-     * the thermal field, see evaluate_mechanical_heat_source()
+     * @brief Apply the current structural displacements on the thermo discretization and hand the
+     * mechanical heat source at the current state of the structure to the thermal field, see
+     * evaluate_mechanical_heat_source()
      */
     std::shared_ptr<Core::LinAlg::SparseMatrix> apply_struct_coupling_state(
         std::optional<double> d_velocity_d_displacement = std::nullopt);
@@ -209,9 +209,8 @@ namespace TSI
     std::shared_ptr<Core::LinAlg::SparseMatrix> evaluate_mechanical_heat_source(
         std::optional<double> d_velocity_d_displacement = std::nullopt);
 
-    //! set structural displacements and velocities on thermo discretization
-    void set_struct_states_on_thermo(
-        const Core::LinAlg::Vector<double>& disp, const Core::LinAlg::Vector<double>& vel);
+    //! set structural displacements on thermo discretization
+    void set_struct_states_on_thermo(const Core::LinAlg::Vector<double>& disp);
 
     //! Prepare a ptr to the contact strategy from the structural field,
     //! store it in tsi and hand it to the thermal field
@@ -229,10 +228,6 @@ namespace TSI
     //! velocity calculation given the displacements (like in FSI)
     std::shared_ptr<const Core::LinAlg::Vector<double>> calc_velocity(
         const Core::LinAlg::Vector<double>& dispnp);
-
-    //! velocities of the structure, for quasi-static structures the rate of the displacements over
-    //! the time step
-    std::shared_ptr<const Core::LinAlg::Vector<double>> structural_velocity();
 
     //! displacements at time n+1 for thermal output
     std::shared_ptr<Core::LinAlg::MultiVector<double>> dispnp_;
@@ -279,6 +274,10 @@ namespace TSI
     //@}
 
    private:
+    //! velocities of the structure, for quasi-static structures the rate of the displacements over
+    //! the time step
+    std::shared_ptr<const Core::LinAlg::Vector<double>> structural_velocity();
+
     //! temperatures (thermal dofs) the structure is evaluated with, i.e., the ones last applied to
     //! the structure or the initial ones
     std::shared_ptr<const Core::LinAlg::Vector<double>> structure_temperature_;
