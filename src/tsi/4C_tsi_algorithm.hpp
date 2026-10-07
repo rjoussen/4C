@@ -17,10 +17,12 @@
 #include "4C_adapter_algorithmbase.hpp"
 #include "4C_coupling_adapter.hpp"
 #include "4C_coupling_adapter_volmortar.hpp"
+#include "4C_linalg_sparsematrix.hpp"
 #include "4C_linalg_vector.hpp"
 #include "4C_utils_enum.hpp"
 
 #include <cstdint>
+#include <optional>
 
 FOUR_C_NAMESPACE_OPEN
 
@@ -179,9 +181,37 @@ namespace TSI
     void apply_thermo_coupling_state(std::shared_ptr<const Core::LinAlg::Vector<double>> temp,
         std::shared_ptr<const Core::LinAlg::Vector<double>> temp_res = nullptr);
 
-    //! apply structural displacements and velocities on thermo discretization
-    void apply_struct_coupling_state(std::shared_ptr<const Core::LinAlg::Vector<double>> disp,
-        std::shared_ptr<const Core::LinAlg::Vector<double>> vel);
+    /*!
+     * @brief Apply the current structural displacements and velocities on the thermo
+     * discretization and hand the mechanical heat source at the current state of the structure to
+     * the thermal field, see evaluate_mechanical_heat_source()
+     */
+    std::shared_ptr<Core::LinAlg::SparseMatrix> apply_struct_coupling_state(
+        std::optional<double> d_velocity_d_displacement = std::nullopt);
+
+    /*!
+     * @brief Hand the mechanical heat source at the current state of the structure to the thermal
+     * field
+     *
+     * The structural elements evaluate the heat source of their materials with their own
+     * kinematics, at the current displacements and velocities of the structure and the temperatures
+     * the structure is evaluated with, i.e., the initial temperatures in one-way coupling.
+     * Materials with internal variables evaluate it at the state of their last evaluation, hence it
+     * has to be called after the structure was evaluated at its current state and before its
+     * update. The thermal field keeps the heat source fixed until it is evaluated again.
+     *
+     * @param d_velocity_d_displacement derivative of the velocities w.r.t. the displacements due to
+     * the structural time integration. If given, the derivatives of the heat source are evaluated
+     * as well: the one w.r.t. the temperatures is handed to the thermal field.
+     * @return derivative of the heat source w.r.t. the displacements (rows: thermal dofs) if
+     * @p d_velocity_d_displacement is given, nullptr otherwise
+     */
+    std::shared_ptr<Core::LinAlg::SparseMatrix> evaluate_mechanical_heat_source(
+        std::optional<double> d_velocity_d_displacement = std::nullopt);
+
+    //! set structural displacements and velocities on thermo discretization
+    void set_struct_states_on_thermo(
+        const Core::LinAlg::Vector<double>& disp, const Core::LinAlg::Vector<double>& vel);
 
     //! Prepare a ptr to the contact strategy from the structural field,
     //! store it in tsi and hand it to the thermal field
@@ -199,6 +229,10 @@ namespace TSI
     //! velocity calculation given the displacements (like in FSI)
     std::shared_ptr<const Core::LinAlg::Vector<double>> calc_velocity(
         const Core::LinAlg::Vector<double>& dispnp);
+
+    //! velocities of the structure, for quasi-static structures the rate of the displacements over
+    //! the time step
+    std::shared_ptr<const Core::LinAlg::Vector<double>> structural_velocity();
 
     //! displacements at time n+1 for thermal output
     std::shared_ptr<Core::LinAlg::MultiVector<double>> dispnp_;
@@ -243,6 +277,11 @@ namespace TSI
     std::shared_ptr<Mortar::MultiFieldCoupling> mortar_coupling_;
 
     //@}
+
+   private:
+    //! temperatures (thermal dofs) the structure is evaluated with, i.e., the ones last applied to
+    //! the structure or the initial ones
+    std::shared_ptr<const Core::LinAlg::Vector<double>> structure_temperature_;
   };  // Algorithm
 }  // namespace TSI
 

@@ -128,6 +128,9 @@ namespace TSI
         std::shared_ptr<Core::LinAlg::SparseMatrix> k_st  //!< mechanical-thermal stiffness matrix
     );
 
+    //! derivative of the structural velocities w.r.t. the displacements due to the time integration
+    [[nodiscard]] double d_velocity_d_displacement() const;
+
     //! Evaluate thermal-mechanical system matrix
     void apply_thermo_coupl_matrix(
         std::shared_ptr<Core::LinAlg::SparseMatrix> k_ts  //!< thermal-mechanical tangent matrix
@@ -313,6 +316,9 @@ namespace TSI
     std::shared_ptr<Core::LinAlg::SparseMatrix> k_st_;
     std::shared_ptr<Core::LinAlg::SparseMatrix> k_ts_;
 
+    //! derivative of the mechanical heat source w.r.t. the displacements (rows: thermal dofs)
+    std::shared_ptr<Core::LinAlg::SparseMatrix> d_heat_source_d_displacement_;
+
     bool merge_tsi_blockmatrix_;  //!< bool whether TSI block matrix is merged
 
     //! @name iterative solution technique
@@ -391,9 +397,6 @@ namespace TSI
 
     //! increment between Newton steps k and k+1 \f$\Delta{x}^{<k>}_{n+1}\f$
     std::shared_ptr<Core::LinAlg::Vector<double>> iterinc_;
-
-    //! global velocities \f${V}_{n+1}\f$ at \f$t_{n+1}\f$
-    std::shared_ptr<const Core::LinAlg::Vector<double>> vel_;
 
     //! Dirichlet BCs with local co-ordinate system
     std::shared_ptr<Core::Conditions::LocsysManager> locsysman_;

@@ -622,7 +622,7 @@ RESULT DESCRIPTION:
       DIS: "structure"
       NODE: 115
       QUANTITY: "dispx"
-      VALUE: -0.10212090929981989
+      VALUE: -0.10205602716961107
       TOLERANCE: 1e-08
       NAME: "ux_top_out"
   - STRUCTURE:
@@ -643,7 +643,7 @@ RESULT DESCRIPTION:
       DIS: "structure"
       NODE: 82
       QUANTITY: "dispx"
-      VALUE: -0.16594816310800586
+      VALUE: -0.16584089169327676
       TOLERANCE: 1e-09
       NAME: "ux_neck"
   - STRUCTURE:
@@ -664,13 +664,13 @@ RESULT DESCRIPTION:
       DIS: "thermo"
       NODE: 82
       QUANTITY: "temp"
-      VALUE: 297.26982606639308
+      VALUE: 297.2234473945108
       TOLERANCE: 1e-06
       NAME: "T_neck"
   - THERMAL:
       DIS: "thermo"
       NODE: 115
       QUANTITY: "temp"
-      VALUE: 305.83995251671598
+      VALUE: 306.0477505996699
       TOLERANCE: 1e-06
       NAME: "T_top_out"
