@@ -32,7 +32,6 @@ TSI::Partitioned::Partitioned(MPI_Comm comm)
       tempincnp_(nullptr),
       dispincnp_(nullptr),
       disp_(nullptr),
-      vel_(nullptr),
       temp_(nullptr),
       del_(nullptr),
       delhist_(nullptr),
@@ -59,19 +58,11 @@ TSI::Partitioned::Partitioned(MPI_Comm comm)
   else
     std::cout << "Coupling variable: temperature" << std::endl;
 
-  // if structure field is quasi-static --> calc_velocity
-  const Teuchos::ParameterList& sdyn = problem_->structural_dynamic_params();
-  // major switch to different time integrators
-  quasistatic_ = (Teuchos::getIntegralValue<Solid::DynamicType>(sdyn, "DYNAMICTYPE") ==
-                  Solid::DynamicType::Statics);
-
   // initialise internal variables with values
   tempincnp_ = std::make_shared<Core::LinAlg::Vector<double>>(*(thermo_field()->tempnp()));
   dispincnp_ = std::make_shared<Core::LinAlg::Vector<double>>(*(structure_field()->dispnp()));
   disp_ = std::make_shared<Core::LinAlg::Vector<double>>(*(structure_field()->dispn()));
   temp_ = std::make_shared<Core::LinAlg::Vector<double>>(*(thermo_field()->tempn()));
-  // set internal variables to pointer of current velocities
-  vel_ = structure_field()->write_access_velnp();
 
   // structural and thermal contact
   prepare_contact_strategy();
@@ -183,24 +174,15 @@ void TSI::Partitioned::time_loop_one_way()
     // get current displacement due to solve structure step
     do_structure_step();
 
-    // now extract the current displacements/velocities
+    // now extract the current displacements
     disp_ = structure_field()->dispnp();
-
-    // major switch to different time integrators
-    if (quasistatic_)
-    {
-      // the displacement -> velocity conversion
-      // use this kind of calculation for quasi-static structure calculation
-      vel_ = calc_velocity(*disp_);
-    }
-    //  else use vel_ from WriteAccessVelnp()
 
     // ----------------------------------------------------- thermo field
 
     // use the structural solution calculated in do_structure_step
 
-    // call the current displacements and velocities and pass it to Thermo
-    set_struct_states_on_thermo(*disp_, *vel_);
+    // pass the current displacements to the thermo field
+    set_struct_states_on_thermo(*disp_);
 
     // call the predictor here, because the displacement field is now also
     // available
@@ -269,8 +251,8 @@ void TSI::Partitioned::time_loop_sequ_stagg()
     // solve thermo field with predicted structural values (Apply d_n,v_n to
     // Thermo, solve coupled equation, extract new temperatures T_n+1)
 
-    // pass the current displacements and velocities to the thermo field
-    set_struct_states_on_thermo(*disp_, *vel_);
+    // pass the current displacements to the thermo field
+    set_struct_states_on_thermo(*disp_);
 
     // prepare time step with coupled variables
     thermo_field()->prepare_time_step();
@@ -292,11 +274,6 @@ void TSI::Partitioned::time_loop_sequ_stagg()
     do_structure_step();
 
     // end nonlinear solver **************************************************
-
-    // get the velocities needed as predictor for the thermo field for the next
-    // time step
-    if (quasistatic_) vel_ = calc_velocity(*disp_);
-    // else vel_ = structure_field()->WriteAccessVelnp();
 
   }  // end displacement coupling
 
@@ -322,15 +299,10 @@ void TSI::Partitioned::time_loop_sequ_stagg()
     // solve structural coupled equation
     do_structure_step();
 
-    // extract the velocities of the current solution
-    // quasistatic to exclude oszillation, use displacements to compute velocities
-    if (quasistatic_) vel_ = calc_velocity(*disp_);
-    // else vel_ = WriteAccessVelnp_
-
     // ----------------------------------------------------- thermo field
 
-    // pass the current displacements and velocities to the thermo field
-    set_struct_states_on_thermo(*disp_, *vel_);
+    // pass the current displacements to the thermo field
+    set_struct_states_on_thermo(*disp_);
 
     // prepare time step with coupled variables
     thermo_field()->prepare_time_step();
@@ -352,7 +324,7 @@ void TSI::Partitioned::time_loop_sequ_stagg()
  *----------------------------------------------------------------------*/
 void TSI::Partitioned::time_loop_full()
 {
-  // extract final displacement and velocity
+  // extract final displacement
   // update is called afterwards, so we extract the newest solution
   disp_ = structure_field()->dispnp();
   temp_ = thermo_field()->tempnp();
@@ -404,12 +376,7 @@ void TSI::Partitioned::outer_iteration_loop()
       std::shared_ptr<Core::LinAlg::Vector<double>> dispnp =
           std::make_shared<Core::LinAlg::Vector<double>>(
               *(structure_field()->dof_row_map(0)), true);
-      if (step() == 1)
-      {
-        dispnp->update(1.0, *(structure_field()->dispn()), 0.0);
-        vel_ = structure_field()->veln();
-      }
-      // else: use the velocity of the last converged step
+      if (step() == 1) dispnp->update(1.0, *(structure_field()->dispn()), 0.0);
 
       // start OUTER ITERATION
       while (stopnonliniter == false)
@@ -430,8 +397,8 @@ void TSI::Partitioned::outer_iteration_loop()
 
         // ------------------------------------------------- thermo field
 
-        // pass the current displacements and velocities to the thermo field
-        set_struct_states_on_thermo(*dispnp, *vel_);
+        // pass the current displacements to the thermo field
+        set_struct_states_on_thermo(*dispnp);
 
         // prepare time step with coupled variables
         if (itnum == 1) thermo_field()->prepare_time_step();
@@ -459,11 +426,6 @@ void TSI::Partitioned::outer_iteration_loop()
 
         // extract current displacements
         dispnp->update(1.0, *(structure_field()->dispnp()), 0.0);
-
-        if (quasistatic_)
-          vel_ = calc_velocity(*dispnp);
-        else
-          vel_ = structure_field()->velnp();
 
         // check convergence of both field for "partitioned scheme"
         stopnonliniter = convergence_check(itnum, itmax_, ittol_);
@@ -511,16 +473,10 @@ void TSI::Partitioned::outer_iteration_loop()
         // solve coupled structural equation
         do_structure_step();
 
-        // extract the velocities of the current solution
-
-        // quasistatic to exclude oszillation, use displacements to compute velocities
-        if (quasistatic_) vel_ = calc_velocity(*disp_);
-        // else use Velnp()
-
         // ------------------------------------------------- thermo field
 
-        // pass the current displacements and velocities to the thermo field
-        set_struct_states_on_thermo(*disp_, *vel_);
+        // pass the current displacements to the thermo field
+        set_struct_states_on_thermo(*disp_);
 
         // prepare time step with coupled variables
         if (itnum == 1) thermo_field()->prepare_time_step();
@@ -581,11 +537,7 @@ void TSI::Partitioned::outer_iteration_loop()
       std::shared_ptr<Core::LinAlg::Vector<double>> dispnp =
           std::make_shared<Core::LinAlg::Vector<double>>(
               *(structure_field()->dof_row_map(0)), true);
-      if (step() == 1)
-      {
-        dispnp->update(1.0, *(structure_field()->dispn()), 0.0);
-      }
-      // else: use the velocity of the last converged step
+      if (step() == 1) dispnp->update(1.0, *(structure_field()->dispn()), 0.0);
 
       if ((coupling == TSI::SolutionSchemeOverFields::IterStaggAitken) or
           (coupling == TSI::SolutionSchemeOverFields::IterStaggAitkenIrons))
@@ -628,8 +580,8 @@ void TSI::Partitioned::outer_iteration_loop()
 
         // ------------------------------------------------- thermo field
 
-        // pass the current displacements and velocities to the thermo field
-        set_struct_states_on_thermo(*dispnp, *vel_);
+        // pass the current displacements to the thermo field
+        set_struct_states_on_thermo(*dispnp);
 
         // prepare time step with coupled variables
         if (itnum == 1) thermo_field()->prepare_time_step();
@@ -743,10 +695,6 @@ void TSI::Partitioned::outer_iteration_loop()
           if (itnum == 1)
           {
             dispnp->update(1.0, *(structure_field()->dispnp()), 0.0);
-
-            // calculate the velocities with the updated/relaxed displacements
-            if (quasistatic_) vel_ = calc_velocity(*dispnp);
-            // else use Velnp
           }
           else  // (itnum > 1)
           {
@@ -773,10 +721,6 @@ void TSI::Partitioned::outer_iteration_loop()
             }
           }  // itnum>1
         }  // dynamic relaxation
-
-        // velocity has to fit the corresponding displacements
-        // --> update velocities according to relaxed displacements
-        vel_ = calc_velocity(*dispnp);
 
         // ----------------------------------------------- end relaxation
       }  // end OUTER ITERATION
@@ -855,15 +799,10 @@ void TSI::Partitioned::outer_iteration_loop()
         // solve coupled structural equation
         do_structure_step();
 
-        // extract the velocities of the current solution
-        // the displacement -> velocity conversion
-        if (quasistatic_) vel_ = calc_velocity(*disp_);
-        // else use vel_
-
         // ------------------------------------------------- thermo field
 
-        // pass the current displacements and velocities to the thermo field
-        set_struct_states_on_thermo(*disp_, *vel_);
+        // pass the current displacements to the thermo field
+        set_struct_states_on_thermo(*disp_);
 
         // prepare time step with coupled variables
         if (itnum == 1) thermo_field()->prepare_time_step();

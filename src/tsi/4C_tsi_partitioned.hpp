@@ -110,8 +110,6 @@ namespace TSI
    private:
     //! displacements at time step (t_n) or (t_n+1)
     std::shared_ptr<const Core::LinAlg::Vector<double>> disp_;
-    //! velocities at time step (t_n) or (t_n+1)
-    std::shared_ptr<const Core::LinAlg::Vector<double>> vel_;
 
     //! temperature at time step (t_n) or (t_n+1)
     std::shared_ptr<Core::LinAlg::Vector<double>> temp_;
@@ -133,8 +131,6 @@ namespace TSI
     SolutionSchemeOverFields coupling_;
     //! we couple based on displacements
     bool displacementcoupling_;
-    //! quasi-static solution of the mechanical equation
-    bool quasistatic_;
 
     //! the thermal field receives the mechanical heat source of the structure, i.e., all schemes
     //! except one-way temperature coupling
