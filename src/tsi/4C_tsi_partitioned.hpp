@@ -78,7 +78,8 @@ namespace TSI
     //! solve temperature equations for current time step
     void do_thermo_step();
 
-    //! solve displacement equations for current time step
+    //! solve displacement equations for current time step and hand the mechanical heat source at
+    //! the new structural state to the thermal field
     void do_structure_step();
 
     // two-way coupling (iterative staggered)
@@ -134,6 +135,13 @@ namespace TSI
     bool displacementcoupling_;
     //! quasi-static solution of the mechanical equation
     bool quasistatic_;
+
+    //! the thermal field receives the mechanical heat source of the structure, i.e., all schemes
+    //! except one-way temperature coupling
+    [[nodiscard]] bool thermo_has_heat_source() const
+    {
+      return coupling_ != SolutionSchemeOverFields::OneWay or displacementcoupling_;
+    }
 
   };  // Partitioned
 }  // namespace TSI

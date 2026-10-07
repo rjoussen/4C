@@ -75,6 +75,9 @@ TSI::Partitioned::Partitioned(MPI_Comm comm)
 
   // structural and thermal contact
   prepare_contact_strategy();
+
+  // heat source at the initial state for schemes that start with the thermal field
+  if (thermo_has_heat_source()) evaluate_mechanical_heat_source();
 }
 
 
@@ -95,6 +98,14 @@ void TSI::Partitioned::read_restart(int step)
 
   // structural and thermal contact
   prepare_contact_strategy();
+
+  // The structure is evaluated with the converged temperatures, except for one-way displacement
+  // coupling, where it keeps the initial ones.
+  if (coupling_ != TSI::SolutionSchemeOverFields::OneWay or !displacementcoupling_)
+    apply_thermo_coupling_state(thermo_field()->tempnp());
+
+  // heat source at the restarted state for schemes that start with the thermal field
+  if (thermo_has_heat_source()) evaluate_mechanical_heat_source();
 }  // read_restart()
 
 
@@ -189,7 +200,7 @@ void TSI::Partitioned::time_loop_one_way()
     // use the structural solution calculated in do_structure_step
 
     // call the current displacements and velocities and pass it to Thermo
-    apply_struct_coupling_state(disp_, vel_);
+    set_struct_states_on_thermo(*disp_, *vel_);
 
     // call the predictor here, because the displacement field is now also
     // available
@@ -259,7 +270,7 @@ void TSI::Partitioned::time_loop_sequ_stagg()
     // Thermo, solve coupled equation, extract new temperatures T_n+1)
 
     // pass the current displacements and velocities to the thermo field
-    apply_struct_coupling_state(disp_, vel_);
+    set_struct_states_on_thermo(*disp_, *vel_);
 
     // prepare time step with coupled variables
     thermo_field()->prepare_time_step();
@@ -319,7 +330,7 @@ void TSI::Partitioned::time_loop_sequ_stagg()
     // ----------------------------------------------------- thermo field
 
     // pass the current displacements and velocities to the thermo field
-    apply_struct_coupling_state(disp_, vel_);
+    set_struct_states_on_thermo(*disp_, *vel_);
 
     // prepare time step with coupled variables
     thermo_field()->prepare_time_step();
@@ -420,7 +431,7 @@ void TSI::Partitioned::outer_iteration_loop()
         // ------------------------------------------------- thermo field
 
         // pass the current displacements and velocities to the thermo field
-        apply_struct_coupling_state(dispnp, vel_);
+        set_struct_states_on_thermo(*dispnp, *vel_);
 
         // prepare time step with coupled variables
         if (itnum == 1) thermo_field()->prepare_time_step();
@@ -509,7 +520,7 @@ void TSI::Partitioned::outer_iteration_loop()
         // ------------------------------------------------- thermo field
 
         // pass the current displacements and velocities to the thermo field
-        apply_struct_coupling_state(disp_, vel_);
+        set_struct_states_on_thermo(*disp_, *vel_);
 
         // prepare time step with coupled variables
         if (itnum == 1) thermo_field()->prepare_time_step();
@@ -618,7 +629,7 @@ void TSI::Partitioned::outer_iteration_loop()
         // ------------------------------------------------- thermo field
 
         // pass the current displacements and velocities to the thermo field
-        apply_struct_coupling_state(dispnp, vel_);
+        set_struct_states_on_thermo(*dispnp, *vel_);
 
         // prepare time step with coupled variables
         if (itnum == 1) thermo_field()->prepare_time_step();
@@ -852,7 +863,7 @@ void TSI::Partitioned::outer_iteration_loop()
         // ------------------------------------------------- thermo field
 
         // pass the current displacements and velocities to the thermo field
-        apply_struct_coupling_state(disp_, vel_);
+        set_struct_states_on_thermo(*disp_, *vel_);
 
         // prepare time step with coupled variables
         if (itnum == 1) thermo_field()->prepare_time_step();
@@ -1014,6 +1025,10 @@ void TSI::Partitioned::do_structure_step()
   const auto structure_status = structure_field()->solve();
   FOUR_C_ASSERT_ALWAYS(
       structure_status == Solid::StepStatus::no_errors, "Structural solve failed.");
+
+  // The heat source is evaluated right after the structural solve, i.e., consistent with the
+  // internal variables of the materials and before the update of the structure.
+  if (thermo_has_heat_source()) evaluate_mechanical_heat_source();
 
 }  // do_structure_step()
 
