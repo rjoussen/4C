@@ -692,10 +692,17 @@ Mat::InternalDissipation Mat::MultiplicativeSplitDefgradElastHyper::evaluate_int
             std::dynamic_pointer_cast<Mat::InelasticDefgradTransvIsotropElastViscoplast>(
                 facdefgradin[0].second))
     {
-      dissipation = viscoplastic_factor->evaluate_internal_dissipation(context, gp, eleGID,
-          deformation_state.defgrad(),
-          Core::LinAlg::get_full(Core::LinAlg::TensorGenerators::identity<double, 3, 3>),
-          temperature);
+      // set the current state at the Gauss point as for the evaluation of the stress
+      Teuchos::ParameterList params;
+      params.set<double>("temperature", temperature);
+      pre_evaluate(params, context, gp, eleGID);
+      const Core::LinAlg::Matrix<3, 3> defgrad =
+          Core::LinAlg::make_matrix_view(deformation_state.defgrad());
+      Core::LinAlg::Matrix<3, 3> inverse_inelastic_defgrad;
+      inelastic_->evaluate_inverse_inelastic_def_grad(&defgrad, inverse_inelastic_defgrad);
+
+      dissipation = viscoplastic_factor->evaluate_internal_dissipation(deformation_state.defgrad(),
+          Core::LinAlg::get_full(Core::LinAlg::TensorGenerators::identity<double, 3, 3>));
     }
   }
   else if (num_contributions > 1)

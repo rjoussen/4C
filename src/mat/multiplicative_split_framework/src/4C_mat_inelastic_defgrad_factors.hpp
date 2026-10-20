@@ -1553,21 +1553,18 @@ namespace Mat
      * \f$ \mathbf{L}_\text{p} = \dot{\varepsilon}_\text{p} \mathbf{N}_\text{p} \f$, it equals
      * \f$ -T \frac{\partial \bar{\sigma}}{\partial T} \dot{\varepsilon}_\text{p} \f$.
      *
-     * @param[in] context Evaluation context, providing access to the current timestep and total
-     * time
-     * @param[in] gp Gauss point
-     * @param[in] eleGID global element ID
+     * As evaluate_od_stiff_mat(), this requires the current state, i.e., pre_evaluate() and
+     * evaluate_inverse_inelastic_def_grad() have to be called for the Gauss point first.
+     *
      * @param[in] defgrad Deformation gradient
      * @param[in] iFin_other Already computed inverse inelastic deformation gradient
      *              (from already computed inelastic factors in the multiplicative split material)
-     * @param[in] temperature Absolute current temperature
      * @return internal dissipation and its partial temperature derivative, both with their
      *         derivatives w.r.t. temperature and the Green-Lagrange strain
      */
     [[nodiscard]] InternalDissipation evaluate_internal_dissipation(
-        const EvaluationContext<3>& context, const int gp, const int eleGID,
         const Core::LinAlg::Tensor<double, 3, 3>& defgrad,
-        const Core::LinAlg::Tensor<double, 3, 3>& iFin_other, const double temperature);
+        const Core::LinAlg::Tensor<double, 3, 3>& iFin_other);
 
     Mat::PAR::InelasticSource get_inelastic_source() override
     {
