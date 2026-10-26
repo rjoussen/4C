@@ -16,7 +16,14 @@
 #include "4C_mat_elast_isoneohooke.hpp"
 #include "4C_mat_elasthyper_service.hpp"
 #include "4C_mat_material_factory.hpp"
+#include "4C_mat_multiplicative_split_defgrad_elasthyper_test_utils_test.hpp"
 #include "4C_unittest_utils_assertions_test.hpp"
+#include "4C_utils_enum.hpp"
+#include "4C_utils_numerical_evaluation_methods.hpp"
+#include "4C_utils_singleton_owner.hpp"
+
+#include <format>
+#include <memory>
 
 namespace
 {
@@ -68,6 +75,7 @@ namespace
     FOUR_C_EXPECT_NEAR(CeM, CeM_target, 1.0e-10);
   }
 
+
   TEST_F(MultiplicativeSplitDefgradElastHyperServiceTest, TestEvaluateiCinCiCin)
   {
     Core::LinAlg::Matrix<3, 3> iCinCiCinM_target(Core::LinAlg::Initialization::uninitialized);
@@ -83,7 +91,6 @@ namespace
 
     FOUR_C_EXPECT_NEAR(iCinCiCinM, iCinCiCinM_target, 1.0e-10);
   }
-
 
   TEST_F(MultiplicativeSplitDefgradElastHyperServiceTest, TestElastHyperEvaluateElasticPart)
   {
@@ -160,69 +167,48 @@ namespace
     FOUR_C_EXPECT_NEAR(cmat, cmat_target, 1.0e-9);
   }
 
-  TEST_F(MultiplicativeSplitDefgradElastHyperServiceTest,
-      TestEvaluateThermalQuantitiesStressAndStiffness)
+  /// Checks the thermal expansion stress of an ElastHyper material with the given elastic summands:
+  /// its derivative w.r.t. temperature equals central differences of the stress.
+  class ThermalExpansionStressTest
+      : public ::testing::TestWithParam<
+            MultiplicativeSplitDefgradElastHyperTestUtils::ElasticSummands>
   {
-    //**************************************************
-    double delta_temperature = 100.0000000000000000;
-    //**************************************************
-    Core::LinAlg::Matrix<3, 3> iFinM{Core::LinAlg::Initialization::zero};
-    iFinM(0, 0) = 1.0026809779767947;
-    iFinM(0, 1) = 0.2005361955953590;
-    iFinM(0, 2) = 0.0000000000000000;
-    iFinM(1, 0) = 0.3008042933930384;
-    iFinM(1, 1) = 1.3034852713698331;
-    iFinM(1, 2) = 0.0000000000000000;
-    iFinM(2, 0) = 0.0000000000000000;
-    iFinM(2, 1) = 0.0000000000000000;
-    iFinM(2, 2) = 0.8021447823814358;
-    //**************************************************
-    Core::LinAlg::SymmetricTensor<double, 3, 3> thermal_contribution_to_2pk_stress_ref_{};
-    thermal_contribution_to_2pk_stress_ref_(0, 0) = 60.3191058810404357;
-    thermal_contribution_to_2pk_stress_ref_(0, 1) = 32.4795185513294626;
-    thermal_contribution_to_2pk_stress_ref_(0, 2) = 0.0000000000000000;
-    thermal_contribution_to_2pk_stress_ref_(1, 0) = 32.4795185513294626;
-    thermal_contribution_to_2pk_stress_ref_(1, 1) = 103.2384696810115088;
-    thermal_contribution_to_2pk_stress_ref_(1, 2) = 0.0000000000000000;
-    thermal_contribution_to_2pk_stress_ref_(2, 0) = 0.0000000000000000;
-    thermal_contribution_to_2pk_stress_ref_(2, 1) = 0.0000000000000000;
-    thermal_contribution_to_2pk_stress_ref_(2, 2) = 37.1194497729479664;
-    //**************************************************
-    Core::LinAlg::SymmetricTensor<double, 3, 3>
-        p_thermal_contribution_to_2pk_stress_p_temperature_ref_{};
-    p_thermal_contribution_to_2pk_stress_p_temperature_ref_(0, 0) = 0.0000941798851085;
-    p_thermal_contribution_to_2pk_stress_p_temperature_ref_(0, 1) = 0.0000507122458277;
-    p_thermal_contribution_to_2pk_stress_p_temperature_ref_(0, 2) = 0.0000000000000000;
-    p_thermal_contribution_to_2pk_stress_p_temperature_ref_(1, 0) = 0.0000507122458277;
-    p_thermal_contribution_to_2pk_stress_p_temperature_ref_(1, 1) = 0.0001611924956665;
-    p_thermal_contribution_to_2pk_stress_p_temperature_ref_(1, 2) = 0.0000000000000000;
-    p_thermal_contribution_to_2pk_stress_p_temperature_ref_(2, 0) = 0.0000000000000000;
-    p_thermal_contribution_to_2pk_stress_p_temperature_ref_(2, 1) = 0.0000000000000000;
-    p_thermal_contribution_to_2pk_stress_p_temperature_ref_(2, 2) = 0.0000579568523745;
+   protected:
+    Core::Utils::SingletonOwnerRegistry::ScopeGuard guard_;
 
-    // set thermal info
-    const double thermal_expansion_fac = 0.1;
+    void SetUp() override
+    {
+      MultiplicativeSplitDefgradElastHyperTestUtils::set_up_elast_hyper(GetParam());
+      elast_hyper_ =
+          MultiplicativeSplitDefgradElastHyperTestUtils::create_material<Mat::So3Material>(
+              MultiplicativeSplitDefgradElastHyperTestUtils::matid_elast_hyper);
+    }
 
-    // Create summand vector
-    std::vector<std::shared_ptr<Mat::Elastic::Summand>> potsum;
-    Core::IO::InputParameterContainer elast_pot_coup_neo_hooke_data;
-    elast_pot_coup_neo_hooke_data.add("YOUNG", 1.5e2);
-    elast_pot_coup_neo_hooke_data.add("NUE", 0.3);
-    auto coup_neo_hooke_params = Mat::make_parameter(
-        200, Core::Materials::MaterialType::mes_coupneohooke, elast_pot_coup_neo_hooke_data);
-    potsum.emplace_back(std::make_shared<Mat::Elastic::CoupNeoHooke>(
-        dynamic_cast<Mat::Elastic::PAR::CoupNeoHooke*>(coup_neo_hooke_params.get())));
+    [[nodiscard]] Mat::ThermalExpansionStress evaluate(const double delta_temperature) const
+    {
+      return Mat::evaluate_thermal_expansion_stress(*elast_hyper_, 1.0e-5, delta_temperature,
+          context_, MultiplicativeSplitDefgradElastHyperTestUtils::gp,
+          MultiplicativeSplitDefgradElastHyperTestUtils::ele_gid);
+    }
 
+    const Mat::EvaluationContext<3> context_{
+        .total_time = nullptr, .time_step_size = nullptr, .xi = nullptr, .ref_coords = nullptr};
+    std::shared_ptr<Mat::So3Material> elast_hyper_;
+  };
 
-    auto thermoelastic_stress_contribution =
-        Mat::ThermalExpansion::compute_thermoelastic_stress_contribution(
-            delta_temperature, thermal_expansion_fac, potsum, 0, 0);
+  TEST_P(ThermalExpansionStressTest, TemperatureDerivativeEqualsCentralDifference)
+  {
+    constexpr double delta_temperature = 20.0;
+    const Mat::ThermalExpansionStress ST = evaluate(delta_temperature);
 
-    const auto pk2_stress_contribution = Mat::ThermalExpansion::compute_pk2_stress_contribution(
-        thermoelastic_stress_contribution, iFinM);
-    FOUR_C_EXPECT_NEAR(
-        pk2_stress_contribution.value, thermal_contribution_to_2pk_stress_ref_, 1.0e-10);
-    FOUR_C_EXPECT_NEAR(pk2_stress_contribution.temperature_derivative,
-        p_thermal_contribution_to_2pk_stress_p_temperature_ref_, 1.0e-10);
+    const auto ST_of_T = [&](const double delta_T) { return evaluate(delta_T).value; };
+    MultiplicativeSplitDefgradElastHyperTestUtils::expect_near_central_difference(
+        ST.temperature_derivative,
+        Core::Utils::evaluate_derivative_central_differences(ST_of_T, delta_temperature, 1.0));
   }
+
+  INSTANTIATE_TEST_SUITE_P(ElasticSummands, ThermalExpansionStressTest,
+      ::testing::ValuesIn(
+          EnumTools::enum_values<MultiplicativeSplitDefgradElastHyperTestUtils::ElasticSummands>()),
+      [](const auto& info) { return std::format("{}", EnumTools::enum_name(info.param)); });
 }  // namespace

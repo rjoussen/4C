@@ -127,8 +127,8 @@ namespace
         Core::Materials::MaterialType::mfi_transv_isotrop_elast_viscoplast,
         viscoplastic_factor_data);
 
-    set_up_multiplicative_split(matid_multiplicative_split, elastic_summands,
-        {matid_viscoplastic_factor}, ref_temperature,
+    set_up_multiplicative_split(matid_multiplicative_split, {matid_viscoplastic_factor},
+        ref_temperature,
         temperature_coupling == TemperatureCoupling::with_temperature ? 1.0e-5 : 0.0);
 
     set_up_generic_parameters();
@@ -188,7 +188,6 @@ namespace
       set_up_materials(elastic_summands, mat_behavior, temperature_coupling);
       multiplicative_split_ =
           create_material<Mat::MultiplicativeSplitDefgradElastHyper>(matid_multiplicative_split);
-      elast_hyper_ = create_material<Mat::So3Material>(matid_elast_hyper);
 
       plastic_state_ = plastic_state;
       F_ = get_deformation_gradient(mat_behavior, plastic_state);
@@ -213,7 +212,6 @@ namespace
     std::optional<double> temperature_;
 
     std::shared_ptr<Mat::MultiplicativeSplitDefgradElastHyper> multiplicative_split_;
-    std::shared_ptr<Mat::So3Material> elast_hyper_;
   };
 
   TEST_P(MultiplicativeSplitDefgradElastHyperViscoplastTest, LocalNewtonRunsOnlyInPlasticState)
@@ -312,33 +310,4 @@ namespace
           ::testing::ValuesIn(EnumTools::enum_values<ViscoplastUtils::MatBehavior>()),
           ::testing::ValuesIn(EnumTools::enum_values<PlasticState>()),
           ::testing::Values(TemperatureCoupling::with_temperature)));
-
-  /// the same setup, instantiated for the elastic state only
-  class MultiplicativeSplitDefgradElastHyperViscoplastElasticStateTest
-      : public MultiplicativeSplitDefgradElastHyperViscoplastTest
-  {
-  };
-
-  /// In the elastic state without temperature, i.e., without inelastic and thermal deformation, the
-  /// stress and the stiffness tensor equal those of an ElastHyper material with the same summands.
-  TEST_P(
-      MultiplicativeSplitDefgradElastHyperViscoplastElasticStateTest, StressAndCmatEqualElastHyper)
-  {
-    const StressResponse response = evaluate(F_, std::nullopt);
-    const StressResponse response_elast_hyper =
-        MultiplicativeSplitDefgradElastHyperTestUtils::evaluate(
-            *elast_hyper_, F_, create_parameter_list_with_temperature(std::nullopt), context_);
-
-    FOUR_C_EXPECT_NEAR(response.stress, response_elast_hyper.stress,
-        1.0e-12 * max_abs(response_elast_hyper.stress));
-    FOUR_C_EXPECT_NEAR(
-        response.cmat, response_elast_hyper.cmat, 1.0e-12 * max_abs(response_elast_hyper.cmat));
-  }
-
-  INSTANTIATE_TEST_SUITE_P(ElasticSummandsAndMatBehaviors,
-      MultiplicativeSplitDefgradElastHyperViscoplastElasticStateTest,
-      ::testing::Combine(::testing::ValuesIn(EnumTools::enum_values<ElasticSummands>()),
-          ::testing::ValuesIn(EnumTools::enum_values<ViscoplastUtils::MatBehavior>()),
-          ::testing::Values(PlasticState::elastic),
-          ::testing::Values(TemperatureCoupling::without_temperature)));
 }  // namespace

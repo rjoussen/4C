@@ -81,8 +81,8 @@ namespace
     insert_material(matid_no_growth, Core::Materials::MaterialType::mfi_no_growth, {});
 
     // only reference the factors of the current test
-    set_up_multiplicative_split(matid_multiplicative_split, elastic_summands,
-        inelastic_factor_ids(inelastic_factors), 293.0, 0.0);
+    set_up_multiplicative_split(
+        matid_multiplicative_split, inelastic_factor_ids(inelastic_factors), 293.0, 0.0);
 
     set_up_generic_parameters();
   }
