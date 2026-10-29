@@ -408,8 +408,9 @@ namespace
       }
       if constexpr (evaluation == EvaluationType::stress_stiffness_heat_source)
       {
-        Mat::ThermoMechanicalHeatSource heat_source = (*material)->evaluate_mechanical_heat_source(
-            ref_temperature, Mat::DeformationState(E, F), strain_rate, context, gp, ele_gid);
+        Mat::ThermoMechanicalHeatSource<3> heat_source =
+            (*material)->evaluate_mechanical_heat_source(
+                ref_temperature, Mat::DeformationState(E, F), strain_rate, context, gp, ele_gid);
         benchmark::DoNotOptimize(heat_source);
       }
       // increment material iterator

@@ -13,6 +13,7 @@
 #include "4C_mat_so3_material.hpp"
 #include "4C_utils_exceptions.hpp"
 
+#include <cstddef>
 #include <optional>
 
 #ifndef FOUR_C_MAT_TRAIT_THERMO_SOLID_HPP
@@ -35,8 +36,10 @@ namespace Mat
    * \f]
    * with the internal dissipation \f$\mathcal{D}_\text{int}\f$ (see \ref InternalDissipation).
    * \f$\mathbf{E}\f$ is the Green-Lagrange strain for finite strains and the engineering strain for
-   * small strains. Positive values heat the material.
+   * small strains. Positive values heat the material. Materials evaluate it in 3D, elements of
+   * lower dimension @p dim use the in-plane part of the derivatives.
    */
+  template <std::size_t dim>
   struct ThermoMechanicalHeatSource
   {
     //! \f$R_\text{mech}\f$
@@ -44,9 +47,9 @@ namespace Mat
     //! \f$\mathrm{d} R_\text{mech} / \mathrm{d} T\f$
     double derivative_wrt_temperature = 0.0;
     //! \f$\mathrm{d} R_\text{mech} / \mathrm{d} \mathbf{E}\f$
-    Core::LinAlg::SymmetricTensor<double, 3, 3> derivative_wrt_strain{};
+    Core::LinAlg::SymmetricTensor<double, dim, dim> derivative_wrt_strain{};
     //! \f$\mathrm{d} R_\text{mech} / \mathrm{d} \dot{\mathbf{E}}\f$
-    Core::LinAlg::SymmetricTensor<double, 3, 3> derivative_wrt_strain_rate{};
+    Core::LinAlg::SymmetricTensor<double, dim, dim> derivative_wrt_strain_rate{};
   };
 
   /*!
@@ -157,7 +160,7 @@ namespace Mat
        * @param gp Gauss-point index
        * @param eleGID global element id
        */
-      [[nodiscard]] ThermoMechanicalHeatSource evaluate_mechanical_heat_source(
+      [[nodiscard]] ThermoMechanicalHeatSource<3> evaluate_mechanical_heat_source(
           const double temperature, const DeformationState& deformation_state,
           const Core::LinAlg::SymmetricTensor<double, 3, 3>& strain_rate,
           const EvaluationContext<3>& context, const int gp, const int eleGID)
