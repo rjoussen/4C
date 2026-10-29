@@ -47,11 +47,12 @@ namespace
   };
 
   //! assemble the heat source at the states set on @p structure_discretization
+  template <unsigned dim>
   AssembledHeatSource assemble_mechanical_heat_source(
       Core::FE::Discretization& structure_discretization, const double total_time,
       const double time_step_size, const std::optional<double> d_velocity_d_displacement)
   {
-    const Mat::EvaluationContext<3> context{.total_time = &total_time,
+    const Mat::EvaluationContext<dim> context{.total_time = &total_time,
         .time_step_size = &time_step_size,
         .xi = nullptr,
         .ref_coords = nullptr};
@@ -79,10 +80,11 @@ namespace
     for (auto ele : structure_discretization.my_col_element_range())
     {
       // the mechanical heat source is evaluated by the structural elements
-      auto* element = dynamic_cast<Discret::Elements::SolidScatra<3>*>(ele.user_element());
+      auto* element = dynamic_cast<Discret::Elements::SolidScatra<dim>*>(ele.user_element());
       FOUR_C_ASSERT_ALWAYS(element != nullptr,
-          "TSI is only implemented for 3D SOLIDSCATRA elements, but element {} is a {}.",
-          ele.user_element()->id(), Core::Utils::get_dynamic_type_name(*ele.user_element()));
+          "TSI is only implemented for SOLIDSCATRA elements of the problem dimension {}, but "
+          "element {} is a {}.",
+          dim, ele.user_element()->id(), Core::Utils::get_dynamic_type_name(*ele.user_element()));
       element->location_vector(structure_discretization, la);
 
       element_heat_source.size(la[1].size());
@@ -395,8 +397,10 @@ std::shared_ptr<Core::LinAlg::SparseMatrix> TSI::Algorithm::evaluate_mechanical_
                     : *volcoupl_->apply_vector_mapping12(*structure_temperature_));
 
   auto [heat_source, d_heat_source_d_temperature, d_heat_source_d_displacement] =
-      assemble_mechanical_heat_source(
-          structure_discretization, time(), dt(), d_velocity_d_displacement);
+      problem_->n_dim() == 3 ? assemble_mechanical_heat_source<3>(structure_discretization, time(),
+                                   dt(), d_velocity_d_displacement)
+                             : assemble_mechanical_heat_source<2>(structure_discretization, time(),
+                                   dt(), d_velocity_d_displacement);
 
   if (!matchinggrid_)
   {

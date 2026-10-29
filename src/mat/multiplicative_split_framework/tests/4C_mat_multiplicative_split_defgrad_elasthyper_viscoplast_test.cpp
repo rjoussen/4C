@@ -323,7 +323,7 @@ namespace
 
   /// thermoelastic part T stm : dE/dt of the mechanical heat source and its derivatives, i.e., the
   /// heat source at the given strain rate minus the heat source at vanishing strain rate
-  Mat::ThermoMechanicalHeatSource evaluate_thermoelastic_heat_source(
+  Mat::ThermoMechanicalHeatSource<3> evaluate_thermoelastic_heat_source(
       Mat::Trait::ThermoSolid& material, const Core::LinAlg::Tensor<double, 3, 3>& F,
       const double T, const Core::LinAlg::SymmetricTensor<double, 3, 3>& strain_rate,
       const Mat::EvaluationContext<3>& context)
@@ -333,8 +333,8 @@ namespace
       return material.evaluate_mechanical_heat_source(
           T, Mat::DeformationState(green_lagrange(F), F), rate, context, gp, ele_gid);
     };
-    const Mat::ThermoMechanicalHeatSource Q = heat_source(strain_rate);
-    const Mat::ThermoMechanicalHeatSource Q_without_rate = heat_source({});
+    const Mat::ThermoMechanicalHeatSource<3> Q = heat_source(strain_rate);
+    const Mat::ThermoMechanicalHeatSource<3> Q_without_rate = heat_source({});
     return {.value = Q.value - Q_without_rate.value,
         .derivative_wrt_temperature =
             Q.derivative_wrt_temperature - Q_without_rate.derivative_wrt_temperature,
@@ -349,7 +349,7 @@ namespace
   TEST_P(MultiplicativeSplitDefgradElastHyperViscoplastWithTemperatureTest,
       ThermoelasticHeatSourceEqualsTemperatureTimesStressTemperatureModulus)
   {
-    const Mat::ThermoMechanicalHeatSource Q_te = evaluate_thermoelastic_heat_source(
+    const Mat::ThermoMechanicalHeatSource<3> Q_te = evaluate_thermoelastic_heat_source(
         *multiplicative_split_, F_, *temperature_, strain_rate, context_);
     const Core::LinAlg::SymmetricTensor<double, 3, 3> stm =
         Q_te.derivative_wrt_strain_rate / *temperature_;
@@ -377,7 +377,7 @@ namespace
       return evaluate_thermoelastic_heat_source(
           *multiplicative_split_, F, T, strain_rate, context_);
     };
-    const Mat::ThermoMechanicalHeatSource Q_te = thermoelastic_heat_source(F_, *temperature_);
+    const Mat::ThermoMechanicalHeatSource<3> Q_te = thermoelastic_heat_source(F_, *temperature_);
 
     // analytic: dQ_te/dF_kl = dQ_te/dE_mn dE_mn/dF_kl = F_km dQ_te/dE_ml (at fixed strain rate)
     const Core::LinAlg::Tensor<double, 3, 3> dQ_te_dF =
