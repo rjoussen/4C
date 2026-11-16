@@ -14,6 +14,7 @@
 #include "4C_utils_exceptions.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <vector>
 
 FOUR_C_NAMESPACE_OPEN
@@ -280,6 +281,48 @@ template std::vector<double> Core::LinAlg::calculate_normalized_weights<3>(
 /*--------------------------------------------------------------------*
  *--------------------------------------------------------------------*/
 template <unsigned int loc_dim, unsigned int poly_order, unsigned int num_coefficients>
+std::optional<std::vector<double>> Core::LinAlg::moving_least_squares_shape_functions(
+    const std::vector<Core::LinAlg::Matrix<loc_dim, 1>>& locations,
+    const Core::LinAlg::Matrix<loc_dim, 1>& target, std::span<const double> weights)
+{
+  // basis relative to the target, so its value at the target is e_0
+  std::vector<Matrix<num_coefficients, 1>> basis;
+  basis.reserve(locations.size());
+  Matrix<num_coefficients, num_coefficients> moments(Initialization::zero);
+  for (std::size_t j = 0; j < locations.size(); ++j)
+  {
+    Matrix<loc_dim, 1> offset(locations[j]);
+    offset.update(-1.0, target, 1.0);
+    basis.push_back(polynomial_shape_function<loc_dim, poly_order, num_coefficients>(offset));
+    moments.multiply_nt(weights[j], basis[j], basis[j], 1.0);
+  }
+
+  // fast decaying weights make the moment matrix badly conditioned
+  Matrix<num_coefficients, 1> right_hand_side(Initialization::zero);
+  right_hand_side(0) = 1.0;
+  Matrix<num_coefficients, 1> coefficients;
+  FixedSizeSerialDenseSolver<num_coefficients, num_coefficients> solver;
+  solver.set_matrix(moments);
+  solver.set_vectors(coefficients, right_hand_side);
+  solver.factor_with_equilibration(true);
+  if (solver.factor() != 0 || solver.solve() != 0) return std::nullopt;
+
+  std::vector<double> shape_functions(locations.size());
+  for (std::size_t j = 0; j < locations.size(); ++j)
+    shape_functions[j] = weights[j] * basis[j].dot(coefficients);
+  return shape_functions;
+}
+
+template std::optional<std::vector<double>> Core::LinAlg::moving_least_squares_shape_functions<2, 1,
+    4>(const std::vector<Core::LinAlg::Matrix<2, 1>>&, const Core::LinAlg::Matrix<2, 1>&,
+    std::span<const double>);
+template std::optional<std::vector<double>> Core::LinAlg::moving_least_squares_shape_functions<3, 1,
+    8>(const std::vector<Core::LinAlg::Matrix<3, 1>>&, const Core::LinAlg::Matrix<3, 1>&,
+    std::span<const double>);
+
+/*--------------------------------------------------------------------*
+ *--------------------------------------------------------------------*/
+template <unsigned int loc_dim, unsigned int poly_order, unsigned int num_coefficients>
 Core::LinAlg::ScalarInterpolator<loc_dim, poly_order, num_coefficients>::ScalarInterpolator(
     const ScalarInterpolationType scalar_interp_type,
     const ScalarInterpolationWeightingFunction weight_func,
@@ -338,67 +381,18 @@ Core::LinAlg::ScalarInterpolator<loc_dim, poly_order, num_coefficients>::moving_
     const std::vector<Core::LinAlg::Matrix<loc_dim, 1>>& ref_locs,
     const Core::LinAlg::Matrix<loc_dim, 1>& interp_loc, const std::vector<double>& weights) const
 {
-  const size_t field_size = scalar_data[0].size();
-  std::vector<double> interp_scalar(field_size, 0.0);
-
-  std::vector<Core::LinAlg::Matrix<loc_dim, 1>> ref_locs_tmp(ref_locs);
-
-  Core::LinAlg::Matrix<num_coefficients, num_coefficients> Pinv(Core::LinAlg::Initialization::zero);
-  std::vector<Core::LinAlg::Matrix<num_coefficients, 1>> bj(field_size);
-
-  // Initialize polynomial shape function vectors
-  Core::LinAlg::Matrix<num_coefficients, 1> p_i(Core::LinAlg::Initialization::zero);
-
-  for (unsigned int i = 0; i < ref_locs_tmp.size(); ++i)  // number of reference locations
-  {
-    ref_locs_tmp[i].update(-1.0, interp_loc, 1.0);  // shift locations to the interpolation point
-
-    // compute the polynomial shape function for the current reference location
-    p_i.put_scalar(0.0);  // reset p_i to zero
-    p_i.update(Core::LinAlg::polynomial_shape_function<loc_dim, poly_order, num_coefficients>(
-        ref_locs_tmp[i]));
-
-    // bj = w * p_i * scalar_data[i][j]
-    for (unsigned int j = 0; j < field_size; ++j)  // number of scalar fields
-      bj[j].update(weights[i] * scalar_data[i][j], p_i, 1.0);
-
-    // P = P + w * p_i * p_i^T
-    Pinv.multiply_nt(weights[i], p_i, p_i, 1.0);
-  }
-
-  // now evaluate P^-1 with solver
-  Core::LinAlg::FixedSizeSerialDenseSolver<num_coefficients, num_coefficients, 1> solve_for_inverse;
-  solve_for_inverse.set_matrix(Pinv);
-  int err2 = solve_for_inverse.factor();
-  int err = solve_for_inverse.invert();
-  if ((err != 0) || (err2 != 0))
+  const std::optional<std::vector<double>> shape_functions =
+      moving_least_squares_shape_functions<loc_dim, poly_order, num_coefficients>(
+          ref_locs, interp_loc, weights);
+  if (!shape_functions)
     FOUR_C_THROW(
         "ERROR: ScalarInterpolator::moving_least_square Inversion of P failed, check the "
         "dimension, poly order, and number of coefficients.");
 
-  // initialize loop variable vector and matrix
-  Core::LinAlg::Matrix<num_coefficients, 1> p_inter(Core::LinAlg::Initialization::zero);
-  Core::LinAlg::Matrix<loc_dim, 1> interp_loc_shifted(Core::LinAlg::Initialization::zero);
-  Core::LinAlg::Matrix<num_coefficients, 1> yj(Core::LinAlg::Initialization::zero);
-  Core::LinAlg::Matrix<1, 1> interp_value(Core::LinAlg::Initialization::zero);
-
-  // now compute the interpolated scalar values
-  for (unsigned int j = 0; j < field_size; ++j)  // number of scalar fields
-  {
-    yj.put_scalar(0.0);        // reset yj to zero
-    yj.multiply(Pinv, bj[j]);  // compute the coeffiicents
-
-    p_inter.put_scalar(0.0);  // reset p_inter to zero
-    p_inter.update(Core::LinAlg::polynomial_shape_function<loc_dim, poly_order,
-        num_coefficients>(interp_loc_shifted));  // compute the polynomial shape function at
-                                                 // the interpolation point
-
-    interp_value.put_scalar(0.0);           // reset interp_value to zero
-    interp_value.multiply_tn(p_inter, yj);  // compute the interpolated value
-
-    interp_scalar[j] = interp_value(0, 0);  // store the interpolated value
-  }
-
+  std::vector<double> interp_scalar(scalar_data[0].size(), 0.0);
+  for (std::size_t i = 0; i < scalar_data.size(); ++i)
+    for (std::size_t j = 0; j < interp_scalar.size(); ++j)
+      interp_scalar[j] += (*shape_functions)[i] * scalar_data[i][j];
   return interp_scalar;
 }
 

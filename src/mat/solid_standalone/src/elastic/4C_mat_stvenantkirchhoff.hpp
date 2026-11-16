@@ -111,6 +111,13 @@ namespace Mat
 
     [[nodiscard]] double density() const override { return params_->density_; }
 
+    /// The material is history-free
+    [[nodiscard]] std::optional<std::vector<HistoryTransfer::Value>> gather_history_for_transfer(
+        int gp) const override
+    {
+      return std::vector<HistoryTransfer::Value>{};
+    }
+
     /// shear modulus
     [[nodiscard]] double shear_mod() const
     {

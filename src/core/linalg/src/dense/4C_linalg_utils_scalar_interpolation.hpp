@@ -12,6 +12,8 @@
 
 #include "4C_linalg_fixedsizematrix.hpp"
 
+#include <optional>
+#include <span>
 #include <vector>
 
 FOUR_C_NAMESPACE_OPEN
@@ -92,6 +94,22 @@ namespace Core::LinAlg
       const Core::LinAlg::Matrix<loc_dim, 1>& interp_loc,
       const ScalarInterpolationWeightingFunction weight_func,
       const ScalarInterpolationParams& interp_params);
+
+  /*!
+   * @brief Shape functions of moving least squares
+   *
+   * The basis of polynomial_shape_function() is shifted to the target, so the shape functions
+   * reproduce this basis exactly.
+   *
+   * @param locations Locations of the points
+   * @param target Target point
+   * @param weights Weights of the points, e.g., from calculate_normalized_weights()
+   * @return Shape functions of all points, std::nullopt if the moment matrix is singular
+   */
+  template <unsigned int loc_dim, unsigned int poly_order, unsigned int num_coefficients>
+  std::optional<std::vector<double>> moving_least_squares_shape_functions(
+      const std::vector<Core::LinAlg::Matrix<loc_dim, 1>>& locations,
+      const Core::LinAlg::Matrix<loc_dim, 1>& target, std::span<const double> weights);
 
 
   /**

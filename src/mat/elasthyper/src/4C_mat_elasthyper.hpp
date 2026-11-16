@@ -264,6 +264,17 @@ namespace Mat
     /// update
     void update() override;
 
+    /*!
+     * Isotropic summands are history-free. Anisotropic summands store fiber directions, whose
+     * transfer is not implemented.
+     */
+    [[nodiscard]] std::optional<std::vector<HistoryTransfer::Value>> gather_history_for_transfer(
+        int gp) const override
+    {
+      if (anisotropic_principal() || anisotropic_modified()) return std::nullopt;
+      return std::vector<HistoryTransfer::Value>{};
+    }
+
     /// return if anisotropic not split formulation
     virtual bool anisotropic_principal() const { return summandProperties_.anisoprinc; }
 

@@ -13,13 +13,17 @@
 #include "4C_linalg_fixedsizematrix.hpp"
 #include "4C_linalg_symmetric_tensor.hpp"
 #include "4C_linalg_tensor.hpp"
+#include "4C_mat_history_transfer_interpolator.hpp"
 #include "4C_material_base.hpp"
 #include "4C_solid_ele_fibers.hpp"
 #include "4C_structure_new_input.hpp"
 
 #include <Teuchos_ParameterList.hpp>
 
+#include <optional>
+#include <span>
 #include <unordered_map>
+#include <vector>
 
 FOUR_C_NAMESPACE_OPEN
 
@@ -224,6 +228,40 @@ namespace Mat
      * @param[in] timestep Timestep
      */
     virtual void set_history(int timestep) {}
+    //@}
+
+    //! @name Transfer of history between meshes
+    //@{
+    /*!
+     * @brief Gather the converged history at a Gauss point for the transfer to another mesh
+     *
+     * Used when mesh nodes are moved (mesh regularization). The element transfers the deformation
+     * gradient, so materials without history return an empty list.
+     *
+     * @param[in] gp Gauss point
+     * @return std::nullopt if the transfer is not supported (default), otherwise the history
+     * values, of the same kinds at all Gauss points
+     */
+    [[nodiscard]] virtual std::optional<std::vector<HistoryTransfer::Value>>
+    gather_history_for_transfer(int gp) const
+    {
+      return std::nullopt;
+    }
+
+    /*!
+     * @brief Set the converged history at a Gauss point from transferred values
+     *
+     * Like unpacking after a restart, derived quantities are rebuilt for a consistent state.
+     *
+     * @param[in] gp Gauss point
+     * @param[in] history History values in the order of gather_history_for_transfer()
+     * @param[in] defgrd Transferred deformation gradient, which the history belongs to
+     */
+    virtual void receive_transferred_history(int gp,
+        std::span<const HistoryTransfer::Value> history,
+        const Core::LinAlg::Tensor<double, 3, 3>& defgrd)
+    {
+    }
     //@}
 
 

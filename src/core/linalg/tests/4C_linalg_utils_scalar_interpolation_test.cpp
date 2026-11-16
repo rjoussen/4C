@@ -539,5 +539,42 @@ namespace
     }
   }
 
+  TEST(LinalgScalarInterpolationTest, MovingLeastSquaresShapeFunctionsSmoothOscillations)
+  {
+    // checkerboard oscillating around 1 at the Gauss points of 3x3x3 elements
+    std::vector<Core::LinAlg::Matrix<3, 1>> points;
+    std::vector<double> values;
+    for (int k = -2; k <= 2; ++k)
+    {
+      for (int j = -2; j <= 2; ++j)
+      {
+        for (int i = -2; i <= 2; ++i)
+        {
+          values.push_back(points.size() % 2 == 0 ? 1.5 : 0.5);
+          Core::LinAlg::Matrix<3, 1> point;
+          point(0) = 0.6 * i;
+          point(1) = 0.6 * j;
+          point(2) = 0.6 * k;
+          points.push_back(point);
+        }
+      }
+    }
+
+    Core::LinAlg::Matrix<3, 1> target;
+    target(0) = 0.1;
+    target(1) = 0.2;
+    target(2) = -0.1;
+    Core::LinAlg::ScalarInterpolationParams parameters;
+    parameters.exponential_decay_c = 1.0;
+    const std::vector<double> weights = Core::LinAlg::calculate_normalized_weights(points, target,
+        Core::LinAlg::ScalarInterpolationWeightingFunction::exponential, parameters);
+    const std::optional<std::vector<double>> shape_functions =
+        Core::LinAlg::moving_least_squares_shape_functions<3, 1, 8>(points, target, weights);
+    ASSERT_TRUE(shape_functions.has_value());
+    double value = 0.0;
+    for (std::size_t j = 0; j < points.size(); ++j) value += (*shape_functions)[j] * values[j];
+    EXPECT_NEAR(value, 1.0, 0.1);
+  }
+
 }  // namespace
 FOUR_C_NAMESPACE_CLOSE

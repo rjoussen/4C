@@ -230,6 +230,13 @@ namespace Mat
     /// Advance active viscoelastic histories after a converged time step.
     void update() override;
 
+    /// The transfer of viscoelastic histories is not implemented
+    std::optional<std::vector<HistoryTransfer::Value>> gather_history_for_transfer(
+        int gp) const override
+    {
+      return std::nullopt;
+    }
+
    protected:
     /// @name Active viscous formulation flags detected from the visco summand set.
     //@{
