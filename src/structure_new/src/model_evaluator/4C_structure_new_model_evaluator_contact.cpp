@@ -8,7 +8,11 @@
 #include "4C_structure_new_model_evaluator_contact.hpp"
 
 #include "4C_contact_abstract_strategy.hpp"
+#include "4C_contact_friction_node.hpp"
+#include "4C_contact_input.hpp"
+#include "4C_contact_interface.hpp"
 #include "4C_contact_strategy_factory.hpp"
+#include "4C_contact_wear_input.hpp"
 #include "4C_global_data.hpp"
 #include "4C_io.hpp"
 #include "4C_linalg_utils_sparse_algebra_assemble.hpp"
@@ -24,6 +28,7 @@
 #include "4C_structure_new_model_evaluator_manager.hpp"
 #include "4C_structure_new_timint_base.hpp"
 #include "4C_structure_new_timint_basedataio_runtime_vtk_output.hpp"
+#include "4C_structure_new_timint_basedatasdyn.hpp"
 
 FOUR_C_NAMESPACE_OPEN
 
@@ -88,6 +93,21 @@ void Solid::ModelEvaluator::Contact::setup()
 
   post_setup(cparams);
 
+  if (tim_int().get_data_sdyn().get_mesh_regularization_config().has_value())
+  {
+    const auto type = Teuchos::getIntegralValue<CONTACT::SolvingStrategy>(cparams, "STRATEGY");
+    FOUR_C_ASSERT_ALWAYS(
+        !strategy_ptr_->is_friction() || ((type == CONTACT::SolvingStrategy::lagmult ||
+                                              type == CONTACT::SolvingStrategy::penalty) &&
+                                             !cparams.get<bool>("INITCONTACTBYGAP")),
+        "The mesh regularization supports friction only with Lagrange multipliers or penalty and "
+        "without INITCONTACTBYGAP.");
+    FOUR_C_ASSERT_ALWAYS(
+        Teuchos::getIntegralValue<Wear::WearLaw>(
+            Global::Problem::instance()->wear_params(), "WEARLAW") == Wear::wear_none,
+        "The mesh regularization is not implemented for wear.");
+  }
+
   if (global_in_output().get_runtime_output_params() != nullptr and
       global_in_output().get_runtime_output_params()->get_structure_params()->output_contact())
   {
@@ -102,6 +122,62 @@ void Solid::ModelEvaluator::Contact::setup()
   }
 
   issetup_ = true;
+}
+
+namespace
+{
+  //! call the function for each source row node of the contact interfaces
+  template <typename Function>
+  void for_each_source_friction_node(const CONTACT::AbstractStrategy& strategy, Function function)
+  {
+    for (const auto& interface : strategy.contact_interfaces())
+    {
+      const Core::LinAlg::Map& nodes = *interface->source_row_nodes();
+      for (int i = 0; i < nodes.num_my_elements(); ++i)
+        function(dynamic_cast<CONTACT::FriNode&>(*interface->discret().g_node(nodes.gid(i))));
+    }
+  }
+}  // namespace
+
+/*----------------------------------------------------------------------*
+ *----------------------------------------------------------------------*/
+Core::LinAlg::Vector<double> Solid::ModelEvaluator::Contact::old_friction_tractions() const
+{
+  Core::LinAlg::Vector<double> tractions(*discret().dof_row_map(), true);
+  if (!strategy().is_friction()) return tractions;
+
+  Core::LinAlg::Vector<double> source_tractions(strategy().source_dof_row_map(true), true);
+  for_each_source_friction_node(strategy(),
+      [&](CONTACT::FriNode& node)
+      {
+        for (int d = 0; d < node.num_dof(); ++d)
+          source_tractions.replace_global_value(node.dofs()[d], node.fri_data().tractionold()[d]);
+      });
+  Core::LinAlg::export_to(source_tractions, tractions);
+  return tractions;
+}
+
+/*----------------------------------------------------------------------*
+ *----------------------------------------------------------------------*/
+void Solid::ModelEvaluator::Contact::set_state_after_mesh_movement(
+    const Core::LinAlg::Vector<double>& old_friction_tractions)
+{
+  strategy().set_state(Mortar::state_new_displacement, *global_state().get_dis_n());
+  strategy().set_state(Mortar::state_old_displacement, *global_state().get_dis_n());
+  if (!strategy().is_friction()) return;
+
+  strategy().evaluate_reference_state(global_state().get_delta_time()[0]);
+
+  Core::LinAlg::Vector<double> source_tractions(strategy().source_dof_row_map(true), true);
+  Core::LinAlg::export_to(old_friction_tractions, source_tractions);
+  for_each_source_friction_node(strategy(),
+      [&](CONTACT::FriNode& node)
+      {
+        for (int d = 0; d < node.num_dof(); ++d)
+          node.fri_data().tractionold()[d] =
+              source_tractions
+                  .local_values_as_span()[source_tractions.get_map().lid(node.dofs()[d])];
+      });
 }
 
 /*----------------------------------------------------------------------*

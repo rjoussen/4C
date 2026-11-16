@@ -31,10 +31,13 @@
 #include "4C_mortar_input.hpp"
 #include "4C_utils_exceptions.hpp"
 
+#include <Teuchos_TimeMonitor.hpp>
+
 #include <algorithm>
 #include <cmath>
 #include <limits>
 #include <numbers>
+#include <optional>
 #include <set>
 #include <span>
 #include <string>
@@ -452,6 +455,8 @@ void Solid::MeshRegularization::BoundarySliding::condense(Core::LinAlg::SparseMa
 {
   const Core::LinAlg::Map& dof_row_map = *discretization_->dof_row_map();
   const int max_mesh_movement_dof = dof_row_map.max_all_gid();
+  std::optional<Teuchos::TimeMonitor> phase;
+  phase.emplace(*Teuchos::TimeMonitor::getNewTimer("Mesh regularization: sliding mortar"));
 
   // multipliers D z = -r_s balance the forces of the potential (exact at the solution); fixed
   // directions are included, as -T r_s contains their reactions where a tangent tilts into them
@@ -510,6 +515,7 @@ void Solid::MeshRegularization::BoundarySliding::condense(Core::LinAlg::SparseMa
     residual.put_scalar(std::numeric_limits<double>::quiet_NaN());
     return;
   }
+  phase.emplace(*Teuchos::TimeMonitor::getNewTimer("Mesh regularization: sliding condensation"));
   gap_linearization.complete();
   tangents.complete();
   tangent_linearization.complete();

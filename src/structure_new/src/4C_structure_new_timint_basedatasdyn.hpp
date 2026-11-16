@@ -13,6 +13,7 @@
 #include "4C_rebalance.hpp"
 #include "4C_solver_nonlin_nox_enum_lists.hpp"
 #include "4C_structure_new_input.hpp"
+#include "4C_structure_new_mesh_regularization_config.hpp"
 #include "4C_timestepping_time_step_control.hpp"
 #include "4C_utils_exceptions.hpp"
 #include "4C_utils_parameter_list.fwd.hpp"
@@ -495,6 +496,13 @@ namespace Solid
         check_init_setup();
         return dynamic_rebalance_config_;
       }
+
+      [[nodiscard]] const std::optional<MeshRegularization::Config>&
+      get_mesh_regularization_config() const
+      {
+        check_init_setup();
+        return mesh_regularization_config_;
+      }
       ///@}
 
      protected:
@@ -799,6 +807,8 @@ namespace Solid
 
       /// Dynamic rebalance settings used by the structural time integrator.
       std::optional<DynamicRebalanceConfig> dynamic_rebalance_config_;
+
+      std::optional<MeshRegularization::Config> mesh_regularization_config_;
     };  // class BaseDataSDyn
 
     /** \brief Generalized alpha structural dynamics data container

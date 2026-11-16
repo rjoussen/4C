@@ -30,6 +30,11 @@ namespace Core::LinAlg
 
 FOUR_C_NAMESPACE_OPEN
 
+namespace Solid::MeshRegularization
+{
+  class MeshMovement;
+}
+
 namespace Core::LinAlg
 {
   class BlockSparseMatrixBase;
@@ -60,6 +65,8 @@ namespace Solid
       /// constructor
       Base();
 
+      ~Base() override;
+
       /// initialize (all already existing) class variables
       virtual void init(Global::Problem& problem,
           const std::shared_ptr<Solid::TimeInt::BaseDataIO> dataio,
@@ -78,6 +85,14 @@ namespace Solid
 
       /// Redistribute a pure structure discretization using measured evaluation times.
       bool perform_dynamic_rebalance();
+
+      /*!
+       * @brief Regularize the mesh and transfer the state if due after the last converged step
+       *
+       * Called before the predictor, so output and restart see the converged state and the next
+       * step starts on the regularized mesh. A retried step does not regularize again.
+       */
+      void regularize_mesh_if_due();
 
       /// tests if there are more time steps to do
       [[nodiscard]] bool not_finished() const override;
@@ -833,6 +848,9 @@ namespace Solid
       std::deque<double> dynamic_rebalance_imbalance_history_;
       double dynamic_rebalance_averaged_imbalance_ = 0.0;
       int last_dynamic_rebalance_step_;
+
+      //! null if the mesh regularization is disabled
+      std::unique_ptr<Solid::MeshRegularization::MeshMovement> mesh_movement_;
     };  // class Base
   }  // namespace TimeInt
 }  // namespace Solid

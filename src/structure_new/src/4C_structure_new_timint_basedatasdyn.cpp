@@ -273,6 +273,15 @@ void Solid::TimeInt::BaseDataSDyn::init(const std::shared_ptr<Core::FE::Discreti
     start_func_no_ = sdynparams.get<int>("STARTFUNCNO");
   }
 
+  // like contact, the mesh regularization is active if the solid has its conditions
+  if (discret->has_condition(MeshRegularization::region_condition_name))
+  {
+    FOUR_C_ASSERT_ALWAYS(sdynparams.isParameter("MESH REGULARIZATION"),
+        "Mesh regularization conditions require the section STRUCTURAL DYNAMIC/MESH "
+        "REGULARIZATION.");
+    mesh_regularization_config_ = sdynparams.get<MeshRegularization::Config>("MESH REGULARIZATION");
+  }
+
   isinit_ = true;
 }
 

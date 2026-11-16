@@ -21,6 +21,8 @@
 #include "4C_solid_ele.hpp"
 #include "4C_utils_exceptions.hpp"
 
+#include <Teuchos_TimeMonitor.hpp>
+
 #include <algorithm>
 #include <cmath>
 #include <deque>
@@ -280,6 +282,8 @@ namespace
       const Core::LinAlg::Vector<double>& movement,
       const Mat::HistoryTransfer::Parameters& history_transfer)
   {
+    std::optional<Teuchos::TimeMonitor> phase;
+    phase.emplace(*Teuchos::TimeMonitor::getNewTimer("Mesh regularization: 5.2 gather old state"));
     const NodeMovement nodes{discretization, column_vector(discretization, displacement),
         column_vector(discretization, movement)};
     const Core::Geo::NodePositionFunction old_position = [&](const Core::Nodes::Node& node)
@@ -290,6 +294,7 @@ namespace
     discretization.set_state(0, "displacement", displacement);
     const OldStates old_states = gather_old_states<dim>(discretization, old_position);
 
+    phase.emplace(*Teuchos::TimeMonitor::getNewTimer("Mesh regularization: 5.3 Gauss points"));
     // ghosted elements are evaluated as well, so they get the same state as their owners
     struct MovedElement
     {
@@ -343,6 +348,7 @@ namespace
         Core::Geo::evaluate_at_points(discretization, gauss_points, old_position, approximate_state,
             max_location_violation, same_material_with_state);
 
+    phase.emplace(*Teuchos::TimeMonitor::getNewTimer("Mesh regularization: 5.4 receive"));
     Core::LinAlg::Vector<double> new_displacement(displacement);
     new_displacement.update(1.0, movement, 1.0);
     discretization.clear_state();

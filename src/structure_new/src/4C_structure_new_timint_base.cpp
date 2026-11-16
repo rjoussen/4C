@@ -24,6 +24,8 @@
 #include "4C_structure_new_enum_lists.hpp"
 #include "4C_structure_new_factory.hpp"
 #include "4C_structure_new_integrator.hpp"
+#include "4C_structure_new_mesh_regularization.hpp"
+#include "4C_structure_new_model_evaluator_contact.hpp"
 #include "4C_structure_new_model_evaluator_data.hpp"
 #include "4C_structure_new_model_evaluator_factory.hpp"
 #include "4C_structure_new_resulttest.hpp"
@@ -32,6 +34,7 @@
 
 #include <Teuchos_ParameterList.hpp>
 #include <Teuchos_StandardParameterEntryValidators.hpp>
+#include <Teuchos_TimeMonitor.hpp>
 
 #include <algorithm>
 #include <numeric>
@@ -55,6 +58,8 @@ Solid::TimeInt::Base::Base()
 {
   // empty constructor
 }
+
+Solid::TimeInt::Base::~Base() = default;
 
 /*----------------------------------------------------------------------------*
  *----------------------------------------------------------------------------*/
@@ -108,6 +113,17 @@ void Solid::TimeInt::Base::setup()
   int_ptr_->init(data_s_dyn_ptr(), data_global_state_ptr(), data_io_ptr(), dbc_ptr_,
       Core::Utils::shared_ptr_from_ref(*this));
   int_ptr_->setup();
+
+  if (const auto& config = datasdyn_->get_mesh_regularization_config(); config.has_value())
+  {
+    FOUR_C_ASSERT_ALWAYS(datasdyn_->get_dynamic_type() == Solid::DynamicType::Statics,
+        "The mesh regularization is only implemented for statics.");
+    // coupled problems would have to move the nodes and transfer the state of the other fields
+    FOUR_C_ASSERT_ALWAYS(problem_->get_problem_type() == Core::ProblemType::structure,
+        "The mesh regularization is only implemented for pure structural problems.");
+    mesh_movement_ =
+        std::make_unique<Solid::MeshRegularization::MeshMovement>(*problem_, *discret_ptr, *config);
+  }
 
   // Initialize the output of system energy
   if (dataio_->get_write_energy_every_n_step())
@@ -199,6 +215,12 @@ bool Solid::TimeInt::Base::perform_dynamic_rebalance()
   dbc_ptr_->setup();
   int_ptr_->remap_after_redistribution();
   remap_solver_after_redistribution();
+  // the mesh movement refers to the old distribution
+  if (mesh_movement_)
+  {
+    mesh_movement_ = std::make_unique<Solid::MeshRegularization::MeshMovement>(
+        *problem_, *dataglobalstate_->get_discret(), *datasdyn_->get_mesh_regularization_config());
+  }
 
   const double rebalance_wall_time =
       dataglobalstate_->get_timer()->wallTime() - rebalance_start_time;
@@ -238,6 +260,19 @@ void Solid::TimeInt::Base::finalize_successful_step()
   Adapter::StructureNew::finalize_successful_step();
 
   if (should_perform_dynamic_rebalance()) perform_dynamic_rebalance();
+}
+
+/*----------------------------------------------------------------------------*
+ *----------------------------------------------------------------------------*/
+void Solid::TimeInt::Base::regularize_mesh_if_due()
+{
+  check_init_setup();
+  if (!mesh_movement_) return;
+  auto* contact = have_model(Solid::model_contact) ? &dynamic_cast<Solid::ModelEvaluator::Contact&>(
+                                                         model_evaluator(Solid::model_contact))
+                                                   : nullptr;
+  mesh_movement_->regularize_if_due(
+      *dataglobalstate_, *dbc_ptr_->get_dbc_map_extractor()->cond_map(), contact);
 }
 
 /*----------------------------------------------------------------------------*

@@ -185,6 +185,30 @@ namespace Solid
 
       //!@}
 
+      //! @name Mesh regularization
+      //!@{
+
+      /*!
+       * @brief Old tangential tractions of penalty friction (the stick history)
+       *
+       * They move with the material and are interpolated like the other nodal fields.
+       *
+       * @return Tractions on the solid dofs, zero off the source nodes and without friction
+       */
+      [[nodiscard]] Core::LinAlg::Vector<double> old_friction_tractions() const;
+
+      /*!
+       * @brief Set the state after the mesh regularization has moved the nodes
+       *
+       * As after a restart, the old mortar matrices and normals are evaluated on the moved mesh.
+       *
+       * @param old_friction_tractions old_friction_tractions() interpolated at the moved nodes
+       */
+      void set_state_after_mesh_movement(
+          const Core::LinAlg::Vector<double>& old_friction_tractions);
+
+      //!@}
+
      protected:
       Solid::ModelEvaluator::ContactData& eval_contact();
       [[nodiscard]] const Solid::ModelEvaluator::ContactData& eval_contact() const;

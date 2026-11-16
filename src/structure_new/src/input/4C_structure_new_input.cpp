@@ -7,11 +7,14 @@
 
 #include "4C_structure_new_input.hpp"
 
+#include "4C_ale_mesh_quality.hpp"
 #include "4C_constraint_springdashpot.hpp"
 #include "4C_fem_condition_definition.hpp"
 #include "4C_io_input_spec.hpp"
 #include "4C_io_input_spec_builders.hpp"
+#include "4C_mat_history_transfer_interpolator.hpp"
 #include "4C_rebalance.hpp"
+#include "4C_structure_new_mesh_regularization_config.hpp"
 #include "4C_structure_new_timint_basedatasdyn.hpp"
 #include "4C_timestepping_time_step_control.hpp"
 #include "4C_utils_enum.hpp"
@@ -488,6 +491,77 @@ namespace Solid
                             .store = in_struct(&Solid::TimeInt::DynamicRebalanceConfig::
                                     mesh_partitioning_parameters)}),
                 },
+                {.required = false}),
+
+            group<Solid::MeshRegularization::Config>("MESH REGULARIZATION",
+                {
+                    parameter<int>("INTERVAL",
+                        {.description = "Regularize the mesh after every n-th time step.",
+                            .default_value = 1,
+                            .store = in_struct(&Solid::MeshRegularization::Config::interval)}),
+                    parameter<int>("START_STEP",
+                        {.description = "First time step after which the mesh is regularized.",
+                            .default_value = 1,
+                            .store = in_struct(&Solid::MeshRegularization::Config::start_step)}),
+                    parameter<double>("FEATURE_ANGLE",
+                        {.description = "Angle in degrees between adjacent boundary faces of the "
+                                        "initial mesh above which they form a feature edge or "
+                                        "corner. Boundary nodes slide along the boundary, nodes on "
+                                        "feature edges and corners are fixed.",
+                            .default_value = 30.0,
+                            .store = in_struct(&Solid::MeshRegularization::Config::feature_angle)}),
+                    parameter<Mat::HistoryTransfer::Method>("HISTORY_TRANSFER",
+                        {.description = "Interpolation of the material history from the Gauss "
+                                        "points of the old element patch to a new Gauss point.",
+                            .enum_value_descriptions =
+                                {
+                                    {Mat::HistoryTransfer::Method::closest_point,
+                                        "The state of the closest Gauss point: consistent and "
+                                        "unchanged where the mesh does not move."},
+                                    {Mat::HistoryTransfer::Method::moving_least_squares,
+                                        "Moving least squares with the weights exp(-c d^2) (see "
+                                        "HISTORY_WEIGHT_DECAY): smooths the state at every "
+                                        "transfer."},
+                                    {Mat::HistoryTransfer::Method::delaunay,
+                                        "Piecewise linear interpolation in the Delaunay "
+                                        "triangulation of the Gauss points, outside of it at the "
+                                        "closest point on its boundary."},
+                                },
+                            .default_value = Mat::HistoryTransfer::Method::delaunay,
+                            .store =
+                                in_struct(&Solid::MeshRegularization::Config::history_transfer)}),
+                    parameter<double>("HISTORY_WEIGHT_DECAY",
+                        {.description = "Decay c of the weights exp(-c d^2) of the moving least "
+                                        "squares interpolation of the material history, with "
+                                        "distances d in units of the element size.",
+                            .default_value = 10.0,
+                            .store = in_struct(
+                                &Solid::MeshRegularization::Config::history_weight_decay)}),
+                    parameter<int>("MAXITER",
+                        {.description = "Maximum number of Newton iterations of the mesh "
+                                        "movement.",
+                            .default_value = 30,
+                            .validator = Validators::positive<int>(),
+                            .store =
+                                in_struct(&Solid::MeshRegularization::Config::max_iterations)}),
+                    parameter<double>("TOLRES",
+                        {.description = "Tolerance of the residual of the mesh movement.",
+                            .default_value = 1.0e-6,
+                            .validator = Validators::positive<double>(),
+                            .store =
+                                in_struct(&Solid::MeshRegularization::Config::residual_tolerance)}),
+                    parameter<double>("TOLDISP",
+                        {.description = "Tolerance of the increment of the mesh movement.",
+                            .default_value = 1.0e-6,
+                            .validator = Validators::positive<double>(),
+                            .store = in_struct(
+                                &Solid::MeshRegularization::Config::increment_tolerance)}),
+                    parameter<int>("LINEAR_SOLVER",
+                        {.description = "Number of the linear solver of the mesh movement.",
+                            .store = in_struct(&Solid::MeshRegularization::Config::linear_solver)}),
+                    ALE::mesh_quality_spec(
+                        in_struct(&Solid::MeshRegularization::Config::mesh_quality)),
+                },
                 {.required = false})},
         {.required = false}));
 
@@ -750,6 +824,18 @@ namespace Solid
       condlist.emplace_back(structure_surf_partitioning);
       condlist.emplace_back(structure_vol_partitioning);
     }
+
+    /*--------------------------------------------------------------------*/
+    // nodes move only if all of their elements are in the regions and have the same material
+    const std::string description =
+        "Region of the mesh regularization, which moves the nodes in the current configuration and "
+        "transfers the state to the new mesh. The mesh is regularized if this condition is given.";
+    condlist.emplace_back("DESIGN SURF MESH REGULARIZATION CONDITIONS",
+        Solid::MeshRegularization::region_condition_name, description, Core::Conditions::ElementTag,
+        true, Core::Conditions::geometry_type_surface);
+    condlist.emplace_back("DESIGN VOL MESH REGULARIZATION CONDITIONS",
+        Solid::MeshRegularization::region_condition_name, description, Core::Conditions::ElementTag,
+        true, Core::Conditions::geometry_type_volume);
   }
 }  // end of namespace Solid
 
