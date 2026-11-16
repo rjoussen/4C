@@ -6,6 +6,7 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 
 #include "4C_ale_ale2.hpp"
+#include "4C_ale_mesh_quality.hpp"
 #include "4C_fem_discretization.hpp"
 #include "4C_fem_general_extract_values.hpp"
 #include "4C_fem_general_utils_fem_shapefunctions.hpp"
@@ -46,6 +47,8 @@ int Discret::Elements::Ale2::evaluate(Teuchos::ParameterList& params,
     act = Ale2::calc_ale_springs_material;
   else if (action == "calc_ale_springs_spatial")
     act = Ale2::calc_ale_springs_spatial;
+  else if (action == "calc_ale_mesh_quality")
+    act = Ale2::calc_ale_mesh_quality;
   else if (action == "setup_material")
     act = Ale2::setup_material;
   else
@@ -61,6 +64,11 @@ int Discret::Elements::Ale2::evaluate(Teuchos::ParameterList& params,
 
   switch (act)
   {
+    case calc_ale_mesh_quality:
+    {
+      ALE::evaluate_mesh_quality_potential(*this, discretization, lm, params, elevec1, elemat1);
+      break;
+    }
     case calc_ale_solid:
     {
       std::shared_ptr<const Core::LinAlg::Vector<double>> dispnp =

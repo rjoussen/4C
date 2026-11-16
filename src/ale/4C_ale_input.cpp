@@ -7,6 +7,7 @@
 
 #include "4C_ale_input.hpp"
 
+#include "4C_ale_mesh_quality.hpp"
 #include "4C_fem_condition_definition.hpp"
 #include "4C_io_input_spec_builders.hpp"
 
@@ -30,6 +31,8 @@ Core::IO::InputSpec ALE::valid_parameters()
 
           parameter<ALE::AleDynamic>(
               "ALE_TYPE", {.description = "ale mesh movement algorithm", .default_value = solid}),
+
+          ALE::mesh_quality_spec(),
 
           parameter<bool>("ASSESSMESHQUALITY",
               {.description = "Evaluate the shape quality of the elements (Knupp 2001)",

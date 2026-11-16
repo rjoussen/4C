@@ -446,7 +446,8 @@ namespace Discret
                                     ///< material configuration
         calc_ale_laplace_spatial,   ///< compute stiffness based on laplacian smoothing based on
                                     ///< spatial configuration
-        setup_material              ///< Setup material in case of ElastHyper Tool Box
+        calc_ale_mesh_quality,  ///< compute residual and stiffness of the mesh quality potential
+        setup_material          ///< Setup material in case of ElastHyper Tool Box
       };
 
       //! don't want = operator

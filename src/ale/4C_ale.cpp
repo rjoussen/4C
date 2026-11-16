@@ -8,6 +8,7 @@
 #include "4C_ale.hpp"
 
 #include "4C_ale_input.hpp"
+#include "4C_ale_mesh_quality.hpp"
 #include "4C_ale_meshsliding.hpp"
 #include "4C_ale_resulttest.hpp"
 #include "4C_ale_utils_mapextractor.hpp"
@@ -344,6 +345,9 @@ void ALE::Ale::evaluate_elements()
   // action for elements
   eleparams.set<std::string>("action", element_action_string(aletype_));
   eleparams.set<bool>("use spatial configuration", update_sys_mat_every_step());
+  if (aletype_ == ALE::mesh_quality)
+    eleparams.set(ALE::mesh_quality_parameters_name,
+        params_->get<ALE::MeshQualityParameters>("MESH QUALITY"));
 
   discret_->set_state("dispnp", *dispnp_);
 
@@ -376,6 +380,9 @@ std::string ALE::Ale::element_action_string(const ALE::AleDynamic name)
       break;
     case ALE::springs_spatial:
       return "calc_ale_springs_spatial";
+      break;
+    case ALE::mesh_quality:
+      return "calc_ale_mesh_quality";
       break;
     default:
       FOUR_C_THROW("Cannot make std::string for ALE type {}", name);

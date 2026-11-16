@@ -9,6 +9,7 @@
 # Switch off cmake-format so that each test specification can be one a single line.
 
 # four_c_test: regular .4C.yaml file based tests
+four_c_test(TEST_FILE ale2d_mesh_quality.4C.yaml NP 2)
 four_c_test(TEST_FILE ale2d_laplace_material.4C.yaml NP 2 RETURN_AS current)
 __four_c_test_restart(BASED_ON ${current} SAME_FILE NP 2 RESTART_STEP 1)
 four_c_test(TEST_FILE ale2d_laplace_spatial.4C.yaml NP 2)
@@ -22,6 +23,7 @@ four_c_test(TEST_FILE ale2d_solid_nln_large_rot.4C.yaml TIMEOUT 500)
 four_c_test(TEST_FILE ale2d_springs_material.4C.yaml NP 2)
 four_c_test(TEST_FILE ale2d_springs_spatial.4C.yaml NP 2 RETURN_AS current)
 __four_c_test_restart(BASED_ON ${current} SAME_FILE NP 2 RESTART_STEP 1)
+four_c_test(TEST_FILE ale3d_mesh_quality.4C.yaml NP 2)
 four_c_test(TEST_FILE ale3d_solid_nln.4C.yaml)
 four_c_test(TEST_FILE ale3d_tet10_solid.4C.yaml NP 2)
 four_c_test(TEST_FILE beam_runtime_ghosting_output.4C.yaml NP 3 RETURN_AS current)

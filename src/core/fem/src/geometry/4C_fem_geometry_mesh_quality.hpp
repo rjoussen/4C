@@ -20,10 +20,12 @@
 #include "4C_linalg_tensor_conversion.hpp"
 #include "4C_linalg_vector.hpp"
 #include "4C_utils_exceptions.hpp"
+#include "4C_utils_fad.hpp"
 
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <limits>
 #include <numbers>
 #include <span>
 
@@ -43,6 +45,16 @@ namespace Core::FE
  */
 namespace Core::Geo::MeshQuality
 {
+  //! Parameters of the local metric (see metric())
+  struct Parameters
+  {
+    //! weight of the size metric relative to the shape metric
+    double size_weight = 1.0;
+
+    //! penalize only volume ratios above one
+    bool size_growth_only = false;
+  };
+
   using CellTypes = Core::FE::LagrangeCellTypes;
 
   /*!
@@ -56,6 +68,39 @@ namespace Core::Geo::MeshQuality
   {
     constexpr auto d = static_cast<double>(dim);
     return Core::LinAlg::ddot(t, t) / (d * std::pow(Core::LinAlg::det(t), 2.0 / d)) - 1.0;
+  }
+
+  /*!
+   * @brief Size metric of the volume ratio tau = det(T)
+   *
+   * @param tau Volume ratio, > 0
+   * @param growth_only Use (tau - 1)^3 / tau^2 for tau > 1 and zero otherwise (C^2 at tau = 1)
+   * @return tau + 1/tau - 2 (a barrier for tau -> 0), or the growth-only variant
+   */
+  template <typename T>
+  T size_metric(const T& tau, const bool growth_only)
+  {
+    if (!growth_only) return tau + 1.0 / tau - 2.0;
+    if (!(Core::FADUtils::cast_to_double(tau) > 1.0)) return 0.0;
+    const T excess = tau - 1.0;
+    return excess * excess * excess / (tau * tau);
+  }
+
+  /*!
+   * @brief Local size + shape metric, zero iff T is a rotation
+   *
+   * @param t Weighted Jacobian T
+   * @param parameters Parameters of the metric
+   * @return shape metric + size_weight * size metric, infinity for det(T) <= 0
+   */
+  template <typename T, std::size_t dim>
+  T metric(const Core::LinAlg::Tensor<T, dim, dim>& t, const Parameters& parameters)
+  {
+    const T tau = Core::LinAlg::det(t);
+    if (!(Core::FADUtils::cast_to_double(tau) > 0.0))
+      return std::numeric_limits<double>::infinity();
+
+    return shape_metric(t) + parameters.size_weight * size_metric(tau, parameters.size_growth_only);
   }
 
   /*!

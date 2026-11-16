@@ -13,6 +13,7 @@
 
 #include <array>
 #include <cmath>
+#include <limits>
 #include <span>
 #include <vector>
 
@@ -87,6 +88,26 @@ namespace
     // in 2D, mu_2 = |T|^2 / (2 det(T)) - 1
     const Core::LinAlg::Tensor<double, 2, 2> scaled_rotation_2d{{{0.0, -2.0}, {2.0, 0.0}}};
     EXPECT_NEAR(Core::Geo::MeshQuality::shape_metric(scaled_rotation_2d), 0.0, 1.0e-14);
+  }
+
+  TEST(MeshQualityTest, SizeMetricVanishesExactlyForTheTargetSize)
+  {
+    EXPECT_EQ(Core::Geo::MeshQuality::size_metric(1.0, false), 0.0);
+    EXPECT_NEAR(Core::Geo::MeshQuality::size_metric(2.0, false), 0.5, 1.0e-14);
+    EXPECT_NEAR(Core::Geo::MeshQuality::size_metric(0.5, false), 0.5, 1.0e-14);
+    // for growth only, shrinking is not penalized
+    EXPECT_EQ(Core::Geo::MeshQuality::size_metric(0.5, true), 0.0);
+    EXPECT_NEAR(Core::Geo::MeshQuality::size_metric(2.0, true), 0.25, 1.0e-14);
+  }
+
+  TEST(MeshQualityTest, MetricIsABarrier)
+  {
+    const Core::Geo::MeshQuality::Parameters parameters{};
+    EXPECT_GT(Core::Geo::MeshQuality::metric(diagonal(1.0, 1.0, 1.0e-6), parameters), 1.0e3);
+    EXPECT_EQ(Core::Geo::MeshQuality::metric(diagonal(1.0, 1.0, 0.0), parameters),
+        std::numeric_limits<double>::infinity());
+    EXPECT_EQ(Core::Geo::MeshQuality::metric(diagonal(1.0, 1.0, -1.0), parameters),
+        std::numeric_limits<double>::infinity());
   }
 
   TEST(MeshQualityTest, UnitEdgeJacobianGivesUnitEdges)
