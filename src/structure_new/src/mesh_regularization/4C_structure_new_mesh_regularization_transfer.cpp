@@ -38,8 +38,9 @@ namespace
   using Discret::Elements::TransferredGaussPointValues;
   using Solid::MeshRegularization::material_id;
 
-  //! largest parameter space violation of new points outside of the old mesh, which are
-  //! extrapolated from the nearest old element
+  //! largest parameter space violation of new points outside of the old mesh: the sliding keeps the
+  //! boundary only in a weighted sense, so new points may lie slightly outside (up to 0.2 at
+  //! corners forming in shear cutting); they are extrapolated
   constexpr double max_location_violation = 1.0;
 
   //! a point carrying the material of its new element, located among old elements of it (e.g., not
