@@ -7,6 +7,7 @@
 
 #include "4C_fem_discretization_utils.hpp"
 
+#include "4C_comm_exporter.hpp"
 #include "4C_comm_mpi_utils.hpp"
 #include "4C_fem_discretization.hpp"
 #include "4C_fem_general_element.hpp"
@@ -98,6 +99,40 @@ std::unique_ptr<Core::LinAlg::MultiVector<double>> Core::FE::extract_retained_no
   }
 
   return coordinates;
+}
+
+std::map<int, std::vector<int>> Core::FE::column_node_elements(
+    const Core::FE::Discretization& discretization)
+{
+  std::map<int, std::vector<int>> node_elements;
+  for (auto node : discretization.my_row_node_range())
+  {
+    std::vector<int>& elements = node_elements[node.global_id()];
+    for (auto element : node.user_node()->adjacent_elements())
+      elements.push_back(element.global_id());
+  }
+  Core::Communication::Exporter exporter(
+      *discretization.node_row_map(), *discretization.node_col_map(), discretization.get_comm());
+  exporter.do_export(node_elements);
+  return node_elements;
+}
+
+Core::LinAlg::Map Core::FE::patch_element_map(const Core::FE::Discretization& discretization,
+    const std::map<int, std::vector<int>>& node_elements)
+{
+  std::set<int> elements;
+  for (auto element : discretization.my_col_element_range()) elements.insert(element.global_id());
+  for (auto element : discretization.my_row_element_range())
+  {
+    for (int i = 0; i < element.user_element()->num_node(); ++i)
+    {
+      const std::vector<int>& neighbors = node_elements.at(element.user_element()->node_ids()[i]);
+      elements.insert(neighbors.begin(), neighbors.end());
+    }
+  }
+  const std::vector<int> ids(elements.begin(), elements.end());
+  return Core::LinAlg::Map(
+      -1, static_cast<int>(ids.size()), ids.data(), 0, discretization.get_comm());
 }
 
 

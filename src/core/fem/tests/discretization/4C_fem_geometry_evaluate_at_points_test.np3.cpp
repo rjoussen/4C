@@ -13,6 +13,7 @@
 
 #include "4C_comm_mpi_utils.hpp"
 #include "4C_fem_discretization.hpp"
+#include "4C_fem_discretization_utils.hpp"
 #include "4C_fem_general_element.hpp"
 #include "4C_fem_general_node.hpp"
 #include "4C_fem_general_utils_fem_shapefunctions.hpp"
@@ -278,4 +279,42 @@ namespace
     }
   }
 #endif
+
+  TEST_F(EvaluateAtPointsTest, GathersTheElementsOfNodesAndPatches)
+  {
+    // element (i, j, k) of the 4x4x4 hyper cube has the id 16 i + 4 j + k, node (i, j, k) 25 i +
+    // 5 j + k
+    constexpr int n = 4;
+    const auto elements_between =
+        [](const std::array<int, 3>& first, const std::array<int, 3>& last)
+    {
+      std::set<int> ids;
+      for (int i = std::max(first[0], 0); i <= std::min(last[0], n - 1); ++i)
+        for (int j = std::max(first[1], 0); j <= std::min(last[1], n - 1); ++j)
+          for (int k = std::max(first[2], 0); k <= std::min(last[2], n - 1); ++k)
+            ids.insert(i * n * n + j * n + k);
+      return ids;
+    };
+
+    const std::map<int, std::vector<int>> node_elements =
+        Core::FE::column_node_elements(*discretization_);
+    for (auto node : discretization_->my_col_node_range())
+    {
+      const int id = node.global_id();
+      const int i = id / ((n + 1) * (n + 1)), j = id / (n + 1) % (n + 1), k = id % (n + 1);
+      const std::vector<int>& elements = node_elements.at(id);
+      EXPECT_EQ(std::set<int>(elements.begin(), elements.end()),
+          elements_between({i - 1, j - 1, k - 1}, {i, j, k}));
+    }
+
+    const Core::LinAlg::Map patch_elements =
+        Core::FE::patch_element_map(*discretization_, node_elements);
+    for (auto element : discretization_->my_row_element_range())
+    {
+      const int id = element.global_id();
+      const int i = id / (n * n), j = id / n % n, k = id % n;
+      for (const int neighbor : elements_between({i - 1, j - 1, k - 1}, {i + 1, j + 1, k + 1}))
+        EXPECT_TRUE(patch_elements.my_gid(neighbor)) << id << " " << neighbor;
+    }
+  }
 }  // namespace

@@ -14,8 +14,10 @@
 #include "4C_linalg_sparseoperator.hpp"
 #include "4C_utils_parameter_list.fwd.hpp"
 
+#include <map>
 #include <memory>
 #include <set>
+#include <vector>
 
 FOUR_C_NAMESPACE_OPEN
 
@@ -70,6 +72,30 @@ namespace Core::FE
    */
   std::unique_ptr<Core::LinAlg::MultiVector<double>> extract_retained_node_coordinates(
       const Core::FE::Discretization& discretization, const Core::LinAlg::Map& node_row_map);
+
+  /*!
+   * @brief Ids of all elements adjacent to each column node, also of elements that are not
+   * ghosted on this processor. Collective.
+   *
+   * @param discretization Discretization (fill_complete())
+   * @return Adjacent element ids of each column node
+   */
+  std::map<int, std::vector<int>> column_node_elements(
+      const Core::FE::Discretization& discretization);
+
+  /*!
+   * @brief Map of the column elements and of all elements sharing a node with a row element
+   *
+   * Data of the row elements exported to this map (e.g., with Core::Communication::Exporter)
+   * gives each processor the data of its column elements and of the node neighbors of its row
+   * elements.
+   *
+   * @param discretization Discretization (fill_complete())
+   * @param node_elements Adjacent elements of each column node, see column_node_elements()
+   * @return Overlapping map of the column elements and the node neighbors of the row elements
+   */
+  Core::LinAlg::Map patch_element_map(const Core::FE::Discretization& discretization,
+      const std::map<int, std::vector<int>>& node_elements);
 
 
   /** \brief Evaluate the elements of the given discretization and fill the
