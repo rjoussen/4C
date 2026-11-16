@@ -28,6 +28,7 @@
 
 #include <memory>
 #include <optional>
+#include <span>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -720,6 +721,34 @@ namespace Mat
     virtual void unpack_inelastic(Core::Communication::UnpackBuffer& data) = 0;
 
     /*!
+     * @brief Gather the converged history at a Gauss point for the transfer to another mesh
+     *
+     * Factors that support the transfer override this, also if they have no history.
+     *
+     * @param gp Gauss point
+     * @return std::nullopt if not supported (default), otherwise the history values
+     * @see Mat::So3Material::gather_history_for_transfer()
+     */
+    [[nodiscard]] virtual std::optional<std::vector<HistoryTransfer::Value>>
+    gather_history_for_transfer(int gp) const
+    {
+      return std::nullopt;
+    }
+
+    /*!
+     * @brief Set the converged history at a Gauss point from transferred values
+     *
+     * @param gp Gauss point
+     * @param history History values in the order of gather_history_for_transfer()
+     * @param defgrad Transferred deformation gradient
+     * @see Mat::So3Material::receive_transferred_history()
+     */
+    virtual void receive_transferred_history(int gp,
+        std::span<const HistoryTransfer::Value> history, const Core::LinAlg::Matrix<3, 3>& defgrad)
+    {
+    }
+
+    /*!
      * @brief Register names of the internal data that should be saved during runtime output
      *
      * @param[out] names_and_size Unordered map of names of the data with the respective vector size
@@ -803,6 +832,13 @@ namespace Mat
 
     void unpack_inelastic(Core::Communication::UnpackBuffer& data) override {}
 
+    //! history-free
+    [[nodiscard]] std::optional<std::vector<HistoryTransfer::Value>> gather_history_for_transfer(
+        int gp) const override
+    {
+      return std::vector<HistoryTransfer::Value>{};
+    }
+
    private:
     // identity tensor
     Core::LinAlg::Matrix<3, 3> identity_;
@@ -858,6 +894,13 @@ namespace Mat
     void pack_inelastic(Core::Communication::PackBuffer& data) const override = 0;
 
     void unpack_inelastic(Core::Communication::UnpackBuffer& data) override = 0;
+
+    //! history-free: the inelastic deformation follows from the time
+    [[nodiscard]] std::optional<std::vector<HistoryTransfer::Value>> gather_history_for_transfer(
+        int gp) const override
+    {
+      return std::vector<HistoryTransfer::Value>{};
+    }
 
    protected:
     [[nodiscard]] double funct_value() const { return funct_value_; }
@@ -1041,6 +1084,13 @@ namespace Mat
     void pack_inelastic(Core::Communication::PackBuffer& data) const override = 0;
 
     void unpack_inelastic(Core::Communication::UnpackBuffer& data) override = 0;
+
+    //! history-free: the inelastic deformation follows from the concentrations
+    [[nodiscard]] std::optional<std::vector<HistoryTransfer::Value>> gather_history_for_transfer(
+        int gp) const override
+    {
+      return std::vector<HistoryTransfer::Value>{};
+    }
 
    protected:
     //! Get the vector of concentrations at the current Gauss point
@@ -1449,6 +1499,13 @@ namespace Mat
 
     void unpack_inelastic(Core::Communication::UnpackBuffer& data) override {}
 
+    //! history-free: the inelastic deformation follows from the temperature
+    [[nodiscard]] std::optional<std::vector<HistoryTransfer::Value>> gather_history_for_transfer(
+        int gp) const override
+    {
+      return std::vector<HistoryTransfer::Value>{};
+    }
+
    private:
     /// temperature at the gauss point
     double temperature_ = 0.0;
@@ -1576,6 +1633,22 @@ namespace Mat
     void update() override;
 
     void pack_inelastic(Core::Communication::PackBuffer& data) const override;
+
+    /*!
+     * @brief Transfers the elastic deformation gradient, the plastic strain and the temperature
+     *
+     * The inverse plastic deformation gradient follows from the transferred elastic and total
+     * deformation gradients, so the stress stays continuous; the equivalent stress is recomputed.
+     * Not supported for transversely isotropic behavior (fibers are stored per element).
+     *
+     * @param gp Gauss point
+     * @return The history values, std::nullopt for transversely isotropic behavior
+     */
+    [[nodiscard]] std::optional<std::vector<HistoryTransfer::Value>> gather_history_for_transfer(
+        int gp) const override;
+
+    void receive_transferred_history(int gp, std::span<const HistoryTransfer::Value> history,
+        const Core::LinAlg::Matrix<3, 3>& defgrad) override;
 
     void unpack_inelastic(Core::Communication::UnpackBuffer& buffer) override;
 

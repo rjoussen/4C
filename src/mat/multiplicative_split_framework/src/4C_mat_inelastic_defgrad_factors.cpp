@@ -3385,6 +3385,85 @@ void Mat::InelasticDefgradTransvIsotropElastViscoplast::pack_inelastic(
 
 /*--------------------------------------------------------------------*
  *--------------------------------------------------------------------*/
+std::optional<std::vector<Mat::HistoryTransfer::Value>>
+Mat::InelasticDefgradTransvIsotropElastViscoplast::gather_history_for_transfer(const int gp) const
+{
+  // fibers are stored per element and cannot follow material points from different elements
+  if (parameter()->mat_behavior() == ViscoplastUtils::MatBehavior::transv_isotropic)
+    return std::nullopt;
+
+  // transfer Fe instead of the plastic deformation, so the stress stays continuous
+  Core::LinAlg::Matrix<3, 3> Fe;
+  Fe.multiply(time_step_quantities_.last_defgrad[gp],
+      time_step_quantities_.last_plastic_defgrad_inverse[gp]);
+
+  using namespace HistoryTransfer;
+  return std::vector<Value>{
+      PositiveDeterminantTensor{Core::LinAlg::make_tensor(Fe)},
+      NonnegativeScalar{time_step_quantities_.last_plastic_strain[gp]},
+      Scalar{time_step_quantities_.last_temperature[gp]},
+  };
+}
+
+/*--------------------------------------------------------------------*
+ *--------------------------------------------------------------------*/
+void Mat::InelasticDefgradTransvIsotropElastViscoplast::receive_transferred_history(const int gp,
+    std::span<const HistoryTransfer::Value> history, const Core::LinAlg::Matrix<3, 3>& defgrad)
+{
+  using namespace HistoryTransfer;
+  const auto Fe = Core::LinAlg::make_matrix(extract<PositiveDeterminantTensor>(history));
+  const double plastic_strain = extract<NonnegativeScalar>(history);
+  const double temperature = extract<Scalar>(history);
+  FOUR_C_ASSERT_ALWAYS(
+      history.empty(), "Received {} more history values than expected.", history.size());
+
+  const auto finite = [](double v) { return std::isfinite(v); };
+  FOUR_C_ASSERT_ALWAYS(std::ranges::all_of(std::span(Fe.data(), 9), finite) &&
+                           finite(plastic_strain) && finite(temperature),
+      "Received non-finite history at Gauss point {} of element {}.", gp, ele_gid_);
+  FOUR_C_ASSERT_ALWAYS(std::ranges::all_of(std::span(defgrad.data(), 9), finite),
+      "Received a non-finite deformation gradient at Gauss point {}.", gp);
+
+  // Fp^-1 = F^-1 Fe preserves the stress (det deviates from one by the transfer error)
+  Core::LinAlg::Matrix<3, 3> inverse_defgrad;
+  inverse_defgrad.invert(defgrad);
+
+  // the transferred state becomes the converged state of the last time step
+  auto& quantities = time_step_quantities_;
+  quantities.current_defgrad[gp] = defgrad;
+  quantities.current_rightCG[gp].multiply_tn(defgrad, defgrad);
+  quantities.current_plastic_defgrad_inverse[gp].multiply(inverse_defgrad, Fe);
+  quantities.current_plastic_strain[gp] = plastic_strain;
+  quantities.current_temperature[gp] = temperature;
+
+  gp_ = gp;
+  const ViscoplastUtils::LocalIntegrationInput input{{.defgrad = defgrad,
+      .temperature = temperature,
+      .last_inv_inelastic_defgrad = quantities.current_plastic_defgrad_inverse[gp],
+      .last_plastic_strain = plastic_strain,
+      .step = time_step_tracker_.dt}};
+  ViscoplastUtils::ErrorType error{ViscoplastUtils::ErrorType::no_errors};
+  const auto state =
+      evaluate_state_quantities(input, quantities.current_plastic_defgrad_inverse[gp],
+          plastic_strain, error, ViscoplastUtils::StateQuantityEvalType::equiv_stress_only);
+  quantities.current_equiv_stress[gp] = state.curr_equiv_stress;
+  FOUR_C_ASSERT_ALWAYS(error == ViscoplastUtils::ErrorType::no_errors,
+      "The equivalent stress of the received state at Gauss point {} of element {} cannot be "
+      "evaluated.",
+      gp, ele_gid_);
+  quantities.update(gp);
+
+  // the plastic flow flag is recomputed in each evaluation; the start of the adaptive estimate
+  // interpolation stays the pre-transfer one (only a local Newton start value) until update()
+
+  // invalidate the cached evaluation (see pre_evaluate())
+  quantities.current_defgrad[gp].clear();
+  thermo_mechanical_coupling_cache_.reset(gp);
+  local_newton_manager_.reset_curr_num_iters(gp);
+}
+
+/*--------------------------------------------------------------------*
+ *--------------------------------------------------------------------*/
 void Mat::InelasticDefgradTransvIsotropElastViscoplast::unpack_inelastic(
     Core::Communication::UnpackBuffer& buffer)
 {

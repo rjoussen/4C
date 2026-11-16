@@ -23,6 +23,7 @@
 #include "4C_utils_exceptions.hpp"
 
 #include <memory>
+#include <span>
 #include <vector>
 
 FOUR_C_NAMESPACE_OPEN
@@ -148,6 +149,15 @@ namespace Mat
 
     /// Unpack
     void unpack_inelastic(Core::Communication::UnpackBuffer& buffer);
+
+    /// Gather the history of the factor at a Gauss point (std::nullopt if the transfer is not
+    /// supported)
+    [[nodiscard]] std::optional<std::vector<HistoryTransfer::Value>> gather_history_for_transfer(
+        int gp) const;
+
+    /// Set the history of the factor at a Gauss point from transferred values
+    void receive_transferred_history(int gp, std::span<const HistoryTransfer::Value> history,
+        const Core::LinAlg::Matrix<3, 3>& defgrad);
 
     /*!
      * @brief Register names of the internal data that should be saved during runtime output
@@ -325,6 +335,16 @@ namespace Mat
         const std::optional<Discret::Elements::CoordinateSystem>& coord_system) override;
 
     void update() override;
+
+    /*!
+     * The history of the inelastic factors is transferred. The elastic summands are assumed to be
+     * history-free.
+     */
+    [[nodiscard]] std::optional<std::vector<HistoryTransfer::Value>> gather_history_for_transfer(
+        int gp) const override;
+
+    void receive_transferred_history(int gp, std::span<const HistoryTransfer::Value> history,
+        const Core::LinAlg::Tensor<double, 3, 3>& defgrd) override;
 
     void register_output_data_names(
         std::unordered_map<std::string, int>& names_and_size) const override;

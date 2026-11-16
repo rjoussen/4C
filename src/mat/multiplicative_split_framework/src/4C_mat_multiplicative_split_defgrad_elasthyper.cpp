@@ -1047,6 +1047,24 @@ void Mat::MultiplicativeSplitDefgradElastHyper::update()
 
 /*--------------------------------------------------------------------*
  *--------------------------------------------------------------------*/
+std::optional<std::vector<Mat::HistoryTransfer::Value>>
+Mat::MultiplicativeSplitDefgradElastHyper::gather_history_for_transfer(const int gp) const
+{
+  if (!potsumel_transviso_.empty()) return std::nullopt;
+  return inelastic_->gather_history_for_transfer(gp);
+}
+
+/*--------------------------------------------------------------------*
+ *--------------------------------------------------------------------*/
+void Mat::MultiplicativeSplitDefgradElastHyper::receive_transferred_history(const int gp,
+    std::span<const HistoryTransfer::Value> history,
+    const Core::LinAlg::Tensor<double, 3, 3>& defgrd)
+{
+  inelastic_->receive_transferred_history(gp, history, Core::LinAlg::make_matrix_view(defgrd));
+}
+
+/*--------------------------------------------------------------------*
+ *--------------------------------------------------------------------*/
 Core::LinAlg::Matrix<6, 1> Mat::MultiplicativeSplitDefgradElastHyper::evaluate_od_stiff_mat(
     const PAR::InelasticSource source, const Core::LinAlg::Matrix<3, 3>* const defgrad,
     const Core::LinAlg::Matrix<6, 9>& dSdiFin)
@@ -1300,6 +1318,34 @@ void Mat::InelasticFactorsHandler::update()
   {
     inelastic_defgrad_factor->update();
   }
+}
+
+/*--------------------------------------------------------------------*
+ *--------------------------------------------------------------------*/
+std::optional<std::vector<Mat::HistoryTransfer::Value>>
+Mat::InelasticFactorsHandler::gather_history_for_transfer(const int gp) const
+{
+  // a factor with history derives its inelastic deformation gradient from the total one, which is
+  // only consistent if it is the only factor
+  std::vector<HistoryTransfer::Value> history;
+  for (const auto& [_, factor] : facdefgradin_)
+  {
+    const auto factor_history = factor->gather_history_for_transfer(gp);
+    if (!factor_history || (!factor_history->empty() && facdefgradin_.size() > 1))
+      return std::nullopt;
+    history.insert(history.end(), factor_history->begin(), factor_history->end());
+  }
+  return history;
+}
+
+/*--------------------------------------------------------------------*
+ *--------------------------------------------------------------------*/
+void Mat::InelasticFactorsHandler::receive_transferred_history(const int gp,
+    std::span<const HistoryTransfer::Value> history, const Core::LinAlg::Matrix<3, 3>& defgrad)
+{
+  // only a single factor can have history (see gather_history_for_transfer())
+  for (const auto& [_, factor] : facdefgradin_)
+    factor->receive_transferred_history(gp, history, defgrad);
 }
 
 /*--------------------------------------------------------------------*
