@@ -16,6 +16,7 @@
 #include "4C_linalg_serialdensevector.hpp"
 
 #include <array>
+#include <span>
 #include <vector>
 
 FOUR_C_NAMESPACE_OPEN
@@ -113,11 +114,17 @@ namespace Discret::Elements
    * @param element_force_vector (out) : The element force vector for the evaluated Neumann
    * condition
    * @param total_time (in) : The total time for time dependent Neumann conditions
+   * @param material_volume_fractions (in) : Material to element reference volume ratio per Gauss
+   * point if the reference configuration is corrected, empty otherwise
+   * @param integration (in) : Gauss rule of the material volume fractions, the default rule of
+   * the cell type if nullptr
    */
   template <int dim>
   void evaluate_neumann_by_element(Core::Elements::Element& element,
       const Core::FE::Discretization& discretization, const Core::Conditions::Condition& condition,
-      Core::LinAlg::SerialDenseVector& element_force_vector, double total_time);
+      Core::LinAlg::SerialDenseVector& element_force_vector, double total_time,
+      std::span<const double> material_volume_fractions = {},
+      const Core::FE::GaussIntegration* integration = nullptr);
 
   /*!
    * @brief Evaluates a Neumann condition @p condition for the element @p element with the
@@ -147,11 +154,17 @@ namespace Discret::Elements
    * @param element_force_vector (out) : The element force vector for the evaluated Neumann
    * condition
    * @param total_time (in) : The total time for time dependent Neumann conditions
+   * @param material_volume_fractions (in) : Material to element reference volume ratio per Gauss
+   * point if the reference configuration is corrected, empty otherwise
+   * @param integration (in) : Gauss rule of the material volume fractions, the default rule of
+   * the cell type if nullptr
    */
   template <Core::FE::CellType celltype, int dim>
   void evaluate_neumann(Core::Elements::Element& element,
       const Core::FE::Discretization& discretization, const Core::Conditions::Condition& condition,
-      Core::LinAlg::SerialDenseVector& element_force_vector, double total_time);
+      Core::LinAlg::SerialDenseVector& element_force_vector, double total_time,
+      std::span<const double> material_volume_fractions = {},
+      const Core::FE::GaussIntegration* integration = nullptr);
 
 }  // namespace Discret::Elements
 

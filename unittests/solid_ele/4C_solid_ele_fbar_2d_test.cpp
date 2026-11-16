@@ -27,6 +27,7 @@
 namespace
 {
   using namespace FourC;
+  using Mat::HistoryTransfer::PositiveDeterminantTensor;
 
   //! a single distorted quad4 element with F-bar
   class SolidFBar2DTest : public ::testing::Test
@@ -135,6 +136,68 @@ namespace
   {
     create_element(Discret::Elements::PlaneAssumption::plane_strain);
     expect_stiffness_is_derivative_of_internal_force();
+  }
+
+  TEST_F(SolidFBar2DTest, StiffnessIsDerivativeOfInternalForceAfterTransfer)
+  {
+    create_element(Discret::Elements::PlaneAssumption::plane_strain);
+
+    // a received state that differs between the Gauss points, as after a mesh movement
+    Core::LinAlg::SerialDenseVector force;
+    Core::LinAlg::SerialDenseMatrix stiffness;
+    evaluate(u_, force, stiffness);
+    std::vector<Discret::Elements::TransferredGaussPointValues> received;
+    for (int gp = 0; gp < 4; ++gp)
+    {
+      const Core::LinAlg::Tensor<double, 3, 3> H = {
+          {{1.05 + 0.03 * gp, 0.1, 0.0}, {-0.05 * gp, 0.9, 0.0}, {0.0, 0.0, 1.0}}};
+      received.push_back(
+          Discret::Elements::TransferredGaussPointValues{PositiveDeterminantTensor{H}});
+    }
+    element().receive_transferred_state(*discretization_, received);
+
+    expect_stiffness_is_derivative_of_internal_force();
+  }
+
+  TEST_F(SolidFBar2DTest, MaterialSeesDeterminantOfCentroid)
+  {
+    create_element(Discret::Elements::PlaneAssumption::plane_strain);
+
+    Core::LinAlg::SerialDenseVector force;
+    Core::LinAlg::SerialDenseMatrix stiffness;
+    evaluate(u_, force, stiffness);
+
+    // the determinant of the deformation gradient at the centroid (the shape functions of the
+    // bilinear element have the derivatives +-1/4 (1 +- eta) at xi = 0)
+    const auto& x = discretization_;
+    Core::LinAlg::Tensor<double, 2, 2> jacobian{};
+    Core::LinAlg::Tensor<double, 2, 2> current_jacobian{};
+    const std::array<std::array<double, 2>, 4> derivatives = {
+        std::array{-0.25, -0.25}, {0.25, -0.25}, {0.25, 0.25}, {-0.25, 0.25}};
+    for (int n = 0; n < 4; ++n)
+    {
+      for (int i = 0; i < 2; ++i)
+      {
+        for (int j = 0; j < 2; ++j)
+        {
+          jacobian(i, j) += x->g_node(n)->x()[i] * derivatives[n][j];
+          current_jacobian(i, j) += (x->g_node(n)->x()[i] + u_[2 * n + i]) * derivatives[n][j];
+        }
+      }
+    }
+    const double centroid_determinant =
+        Core::LinAlg::det(current_jacobian) / Core::LinAlg::det(jacobian);
+
+    // F_bar = (det F_0 / det F)^(1/2) F in the plane, without out-of-plane stretch
+    const auto state = element().gather_state_for_transfer(*discretization_);
+    ASSERT_TRUE(state.has_value());
+    ASSERT_EQ(state->size(), 4);
+    for (const auto& values : *state)
+    {
+      const auto& F = std::get<PositiveDeterminantTensor>(values[0]).value;
+      EXPECT_NEAR(Core::LinAlg::det(F), centroid_determinant, 1.0e-12);
+      EXPECT_NEAR(F(2, 2), 1.0, 1.0e-14);
+    }
   }
 
   TEST_F(SolidFBar2DTest, RejectsPlaneStress)

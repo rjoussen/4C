@@ -80,6 +80,20 @@ namespace Discret::Elements
   template <typename SolidFormulation>
   constexpr bool is_linear_kinematics = SolidFormulation::is_linear_kinematics;
 
+  /*!
+   * @brief a trait for the solid formulation determining whether its reference configuration can
+   * be corrected to transfer the state to a moved mesh
+   *
+   * Element technology history (enhanced strains, prestress) belongs to the old geometry, and
+   * linear kinematics has no deformation gradient to correct.
+   *
+   * @tparam SolidFormulation
+   */
+  template <typename SolidFormulation>
+  constexpr bool supports_reference_correction =
+      !has_gauss_point_history<SolidFormulation> && !has_global_history<SolidFormulation> &&
+      !is_linear_kinematics<SolidFormulation>;
+
   namespace Internal
   {
     /*!

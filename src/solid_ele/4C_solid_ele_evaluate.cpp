@@ -315,8 +315,18 @@ int Discret::Elements::Solid<dim>::evaluate_neumann(Teuchos::ParameterList& para
           return params.get("total time", -1.0);
       });
 
-  Discret::Elements::evaluate_neumann_by_element<dim>(
-      *this, discretization, condition, elevec1, time);
+  std::visit(
+      [&](const auto& interface)
+      {
+        // the material volume fractions are given at the Gauss points of the element
+        const std::vector<double> material_volume_fractions =
+            interface->material_volume_fractions();
+        Discret::Elements::evaluate_neumann_by_element<dim>(*this, discretization, condition,
+            elevec1, time, material_volume_fractions,
+            material_volume_fractions.empty() ? nullptr
+                                              : &interface->get_gauss_rule_stiffness_integration());
+      },
+      get_solid_element_evaluator());
   return 0;
 }
 

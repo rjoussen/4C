@@ -18,12 +18,16 @@
 #include "4C_solid_ele_calc_lib_integration.hpp"
 #include "4C_solid_ele_calc_lib_io.hpp"
 #include "4C_solid_ele_calc_lib_nitsche.hpp"
+#include "4C_solid_ele_calc_lib_reference_correction.hpp"
 #include "4C_solid_ele_formulation.hpp"
 
+#include <functional>
 #include <memory>
+#include <span>
 #include <string>
 #include <type_traits>
 #include <unordered_map>
+#include <vector>
 
 FOUR_C_NAMESPACE_OPEN
 
@@ -134,10 +138,50 @@ namespace Discret::Elements
       mass_matrix_integration_ = integration_rule;
     }
 
+    /*!
+     * @brief Set the state at all Gauss points from transferred data
+     *
+     * The reference correction makes the material deformation gradient the transferred one. F-bar
+     * elements use the mean volume change of the transferred deformation gradients at all Gauss
+     * points, since they deform with a uniform volume change.
+     *
+     * @param ele Element
+     * @param solid_material Material, which receives its history
+     * @param discretization Discretization with the state "displacement"
+     * @param lm Location vector of the element
+     * @param state Values transferred to each Gauss point
+     */
+    void receive_transferred_state(const Core::Elements::Element& ele,
+        Mat::So3Material& solid_material, const Core::FE::Discretization& discretization,
+        const std::vector<int>& lm, std::span<const TransferredGaussPointValues> state);
+
+    /*!
+     * @brief Gather the state at all Gauss points for the transfer to a moved mesh
+     *
+     * @param ele Element
+     * @param solid_material Material
+     * @param discretization Discretization with the state "displacement"
+     * @param lm Location vector of the element
+     * @return std::nullopt if not supported, otherwise per Gauss point the material deformation
+     * gradient (in 2D with unit out-of-plane stretch) followed by the history
+     */
+    std::optional<std::vector<TransferredGaussPointValues>> gather_state_for_transfer(
+        const Core::Elements::Element& ele, const Mat::So3Material& solid_material,
+        const Core::FE::Discretization& discretization, const std::vector<int>& lm);
+
     const Core::FE::GaussIntegration& get_gauss_rule_stiffness_integration() const
     {
       return stiffness_matrix_integration_;
     };
+
+    //! material to element reference volume ratio per Gauss point (empty if not corrected)
+    [[nodiscard]] std::vector<double> material_volume_fractions() const
+    {
+      std::vector<double> fractions;
+      for (const auto& correction : reference_correction_)
+        fractions.push_back(material_volume_fraction<celltype>(&correction));
+      return fractions;
+    }
 
    private:
     /// static values for matrix sizes
@@ -153,6 +197,22 @@ namespace Discret::Elements
 
     SolidFormulationHistory<ElementFormulation> history_data_{};
     SolidFormulationHistory<ElementFormulation> old_history_data_{};
+
+    //! deformation gradients of the element (without correction) at the Gauss points
+    std::vector<Core::LinAlg::Tensor<double, Core::FE::dim<celltype>, Core::FE::dim<celltype>>>
+    element_deformation_gradients(const Core::Elements::Element& ele,
+        const Core::FE::Discretization& discretization, const std::vector<int>& lm);
+
+    //! correction of the reference configuration at a Gauss point (nullptr if not corrected)
+    [[nodiscard]] const Core::LinAlg::Tensor<double, num_dim_, num_dim_>* reference_correction(
+        int gp) const
+    {
+      return reference_correction_.empty() ? nullptr : &reference_correction_[gp];
+    }
+
+    //! corrections F_0 at the Gauss points (empty unless moved by a mesh regularization), see
+    //! material_kinematics()
+    std::vector<Core::LinAlg::Tensor<double, num_dim_, num_dim_>> reference_correction_{};
 
   };  // class SolidEleCalc
 }  // namespace Discret::Elements

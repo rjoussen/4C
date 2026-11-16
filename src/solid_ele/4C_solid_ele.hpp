@@ -16,12 +16,17 @@
 #include "4C_solid_ele_calc_eas.hpp"
 #include "4C_solid_ele_calc_lib_integration.hpp"
 #include "4C_solid_ele_calc_lib_nitsche.hpp"
+#include "4C_solid_ele_calc_lib_reference_correction.hpp"
 #include "4C_solid_ele_factory.hpp"
 #include "4C_structure_new_elements_paramsinterface.hpp"
 #include "4C_structure_new_input.hpp"
 #include "4C_utils_exceptions.hpp"
 
+#include <functional>
 #include <memory>
+#include <optional>
+#include <span>
+#include <vector>
 
 FOUR_C_NAMESPACE_OPEN
 
@@ -116,6 +121,28 @@ namespace Discret::Elements
     std::vector<std::shared_ptr<Core::Elements::Element>> surfaces() override;
 
     [[nodiscard]] const Core::FE::GaussIntegration& get_gauss_rule() const;
+
+    /*!
+     * @brief Set the state at all Gauss points from transferred data
+     *
+     * The reference configuration is corrected so that the material deformation gradient is the
+     * transferred one; the material receives its history.
+     *
+     * @param discretization Discretization with the state "displacement"
+     * @param state Values transferred to each Gauss point
+     */
+    void receive_transferred_state(const Core::FE::Discretization& discretization,
+        std::span<const TransferredGaussPointValues> state);
+
+    /*!
+     * @brief Gather the state at all Gauss points for the transfer to a moved mesh
+     *
+     * @param discretization Discretization with the state "displacement"
+     * @return std::nullopt if the element technology or material does not support the transfer,
+     * otherwise the values at each Gauss point
+     */
+    [[nodiscard]] std::optional<std::vector<TransferredGaussPointValues>> gather_state_for_transfer(
+        const Core::FE::Discretization& discretization);
 
     [[nodiscard]] const SolidCalcVariant<dim>& get_solid_element_evaluator() const
     {

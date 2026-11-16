@@ -36,6 +36,14 @@ using namespace Core::IO::InputSpecBuilders;
 
 namespace
 {
+  //! the location vector of the dofs of an element
+  std::vector<int> element_location_vector(
+      const Core::Elements::Element& element, const Core::FE::Discretization& discretization)
+  {
+    Core::Elements::LocationArray location_array(discretization.num_dof_sets());
+    element.location_vector(discretization, location_array);
+    return location_array[0].lm_;
+  }
 
   Core::IO::InputSpec get_kinem_type_input_spec()
   {
@@ -402,6 +410,34 @@ void Discret::Elements::Solid<dim>::for_each_gauss_point(Core::FE::Discretizatio
         interface->for_each_gauss_point(*this, *solid_material(), discretization, lm, integrator);
       },
       *solid_calc_variant_);
+}
+
+template <unsigned dim>
+void Discret::Elements::Solid<dim>::receive_transferred_state(
+    const Core::FE::Discretization& discretization,
+    std::span<const TransferredGaussPointValues> state)
+{
+  const std::vector<int> lm = element_location_vector(*this, discretization);
+  std::visit(
+      [&](auto& interface)
+      {
+        interface->receive_transferred_state(*this, *solid_material(), discretization, lm, state);
+      },
+      get_solid_element_evaluator());
+}
+
+template <unsigned dim>
+std::optional<std::vector<Discret::Elements::TransferredGaussPointValues>>
+Discret::Elements::Solid<dim>::gather_state_for_transfer(
+    const Core::FE::Discretization& discretization)
+{
+  const std::vector<int> lm = element_location_vector(*this, discretization);
+  return std::visit(
+      [&](auto& interface)
+      {
+        return interface->gather_state_for_transfer(*this, *solid_material(), discretization, lm);
+      },
+      get_solid_element_evaluator());
 }
 
 template class Discret::Elements::SolidType<2>;

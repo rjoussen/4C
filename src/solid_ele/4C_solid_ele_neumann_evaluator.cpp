@@ -20,6 +20,8 @@
 #include "4C_utils_exceptions.hpp"
 #include "4C_utils_function.hpp"
 
+#include <utility>
+
 FOUR_C_NAMESPACE_OPEN
 
 namespace
@@ -118,7 +120,9 @@ void Discret::Elements::evaluate_normal_pressure_by_element(Core::Elements::Elem
 template <int dim>
 void Discret::Elements::evaluate_neumann_by_element(Core::Elements::Element& element,
     const Core::FE::Discretization& discretization, const Core::Conditions::Condition& condition,
-    Core::LinAlg::SerialDenseVector& element_force_vector, double total_time)
+    Core::LinAlg::SerialDenseVector& element_force_vector, double total_time,
+    std::span<const double> material_volume_fractions,
+    const Core::FE::GaussIntegration* integration)
 {
   using supported_celltypes = Core::FE::CelltypeSequence<Core::FE::CellType::hex8,
       Core::FE::CellType::hex18, Core::FE::CellType::hex20, Core::FE::CellType::hex27,
@@ -129,19 +133,29 @@ void Discret::Elements::evaluate_neumann_by_element(Core::Elements::Element& ele
   return Core::FE::cell_type_switch<supported_celltypes>(element.shape(),
       [&](auto celltype_t)
       {
-        return evaluate_neumann<celltype_t(), dim>(
-            element, discretization, condition, element_force_vector, total_time);
+        return evaluate_neumann<celltype_t(), dim>(element, discretization, condition,
+            element_force_vector, total_time, material_volume_fractions, integration);
       });
 }
 
 template <Core::FE::CellType celltype, int dim>
 void Discret::Elements::evaluate_neumann(Core::Elements::Element& element,
     const Core::FE::Discretization& discretization, const Core::Conditions::Condition& condition,
-    Core::LinAlg::SerialDenseVector& element_force_vector, double total_time)
+    Core::LinAlg::SerialDenseVector& element_force_vector, double total_time,
+    std::span<const double> material_volume_fractions,
+    const Core::FE::GaussIntegration* integration)
 {
   constexpr auto numnod = Core::FE::num_nodes(celltype);
-  Core::FE::GaussIntegration gauss_integration = Core::FE::create_gauss_integration<celltype>(
-      Discret::Elements::get_gauss_rule_stiffness_matrix<celltype>());
+  const Core::FE::GaussIntegration gauss_integration =
+      integration ? *integration
+                  : Core::FE::create_gauss_integration<celltype>(
+                        Discret::Elements::get_gauss_rule_stiffness_matrix<celltype>());
+  FOUR_C_ASSERT_ALWAYS(
+      material_volume_fractions.empty() ||
+          std::cmp_equal(material_volume_fractions.size(), gauss_integration.num_points()),
+      "The material volume fractions of element {} are not given at the Gauss points of the "
+      "Neumann condition.",
+      element.id());
 
   // get values and switches from the condition
   const auto& onoff = condition.parameters().get<std::vector<int>>("ONOFF");
@@ -192,8 +206,10 @@ void Discret::Elements::evaluate_neumann(Core::Elements::Element& element,
                           .evaluate(gauss_point_reference_coordinates.as_span(), total_time, i)
                     : 1.0;
 
+            // the load acts on the material reference volume
             const double value_times_integration_factor =
-                value[i] * function_scale_factor * integration_factor;
+                value[i] * function_scale_factor * integration_factor *
+                (material_volume_fractions.empty() ? 1.0 : material_volume_fractions[gp]);
 
             for (auto nodeid = 0; nodeid < numnod; ++nodeid)
             {
@@ -217,10 +233,12 @@ void Discret::Elements::evaluate_neumann(Core::Elements::Element& element,
 
 template void Discret::Elements::evaluate_neumann_by_element<3>(Core::Elements::Element&,
     const Core::FE::Discretization&, const Core::Conditions::Condition&,
-    Core::LinAlg::SerialDenseVector&, double);
+    Core::LinAlg::SerialDenseVector&, double, std::span<const double>,
+    const Core::FE::GaussIntegration*);
 template void Discret::Elements::evaluate_neumann_by_element<2>(Core::Elements::Element&,
     const Core::FE::Discretization&, const Core::Conditions::Condition&,
-    Core::LinAlg::SerialDenseVector&, double);
+    Core::LinAlg::SerialDenseVector&, double, std::span<const double>,
+    const Core::FE::GaussIntegration*);
 
 
 FOUR_C_NAMESPACE_CLOSE

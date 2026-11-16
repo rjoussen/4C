@@ -36,9 +36,13 @@
 
 #include <Teuchos_ParameterList.hpp>
 
+#include <algorithm>
+#include <cmath>
 #include <concepts>
+#include <iterator>
 #include <memory>
 #include <optional>
+#include <span>
 
 FOUR_C_NAMESPACE_OPEN
 
@@ -88,6 +92,60 @@ namespace
 
     return cauchy_n_dir;
   }
+  /*!
+   * @brief Set the volume change of the deformation gradients to their geometric mean
+   *
+   * F-bar elements have a uniform volume change. The isochoric parts stay unchanged.
+   *
+   * @param deformation_gradients Deformation gradients at the Gauss points, modified in place
+   */
+  template <std::size_t dim>
+  void set_mean_volume_change(
+      std::vector<Core::LinAlg::Tensor<double, dim, dim>>& deformation_gradients)
+  {
+    double mean_log_volume_change = 0.0;
+    for (const auto& deformation_gradient : deformation_gradients)
+      mean_log_volume_change += std::log(Core::LinAlg::det(deformation_gradient));
+    mean_log_volume_change /= static_cast<double>(deformation_gradients.size());
+
+    for (auto& deformation_gradient : deformation_gradients)
+    {
+      deformation_gradient *= std::pow(
+          std::exp(mean_log_volume_change) / Core::LinAlg::det(deformation_gradient), 1.0 / dim);
+    }
+  }
+
+  /*!
+   * @brief The deformation gradient in 3D
+   *
+   * @param deformation_gradient Deformation gradient in the element dimension
+   * @return @p deformation_gradient in 3D, in 2D with unit out-of-plane stretch
+   */
+  template <std::size_t dim>
+  Core::LinAlg::Tensor<double, 3, 3> to_3d(
+      const Core::LinAlg::Tensor<double, dim, dim>& deformation_gradient)
+  {
+    if constexpr (dim == 3)
+      return deformation_gradient;
+    else
+      return Discret::Elements::make_3d_tensor(deformation_gradient, 1.0);
+  }
+
+  /*!
+   * @brief The deformation gradient in the element dimension
+   *
+   * @param deformation_gradient Deformation gradient in 3D
+   * @return @p deformation_gradient in 3D, its in-plane part in 2D
+   */
+  template <std::size_t dim>
+  Core::LinAlg::Tensor<double, dim, dim> to_element_dim(
+      const Core::LinAlg::Tensor<double, 3, 3>& deformation_gradient)
+  {
+    if constexpr (dim == 3)
+      return deformation_gradient;
+    else
+      return Discret::Elements::extract_2d_part(deformation_gradient);
+  }
 }  // namespace
 
 template <Core::FE::CellType celltype, typename ElementFormulation>
@@ -124,6 +182,7 @@ void Discret::Elements::SolidEleCalc<celltype, ElementFormulation>::pack(
     Core::Communication::PackBuffer& data) const
 {
   Discret::Elements::pack<ElementFormulation>(data, history_data_);
+  add_to_pack(data, reference_correction_);
 }
 
 template <Core::FE::CellType celltype, typename ElementFormulation>
@@ -131,6 +190,7 @@ void Discret::Elements::SolidEleCalc<celltype, ElementFormulation>::unpack(
     Core::Communication::UnpackBuffer& buffer)
 {
   Discret::Elements::unpack<ElementFormulation>(buffer, history_data_);
+  extract_from_pack(buffer, reference_correction_);
 }
 
 template <Core::FE::CellType celltype, typename ElementFormulation>
@@ -205,9 +265,9 @@ void Discret::Elements::SolidEleCalc<celltype,
                   .time_step_size = time_step_size,
                   .xi = &xi,
                   .ref_coords = &gp_ref_coord};
-              const Stress<celltype> stress =
-                  evaluate_material_stress<celltype>(solid_material, element_properties_,
-                      deformation_gradient, gl_strain, params, context, gp, ele.id());
+              const Stress<celltype> stress = evaluate_material_stress_for_element<celltype>(
+                  solid_material, element_properties_, deformation_gradient, gl_strain, params,
+                  context, gp, ele.id(), reference_correction(gp));
 
               if constexpr (has_condensed_contribution<ElementFormulation>)
               {
@@ -231,14 +291,16 @@ void Discret::Elements::SolidEleCalc<celltype,
 
               if (mass.has_value())
               {
+                // density per reference volume of the element
+                const double density = solid_material.density(gp) *
+                                       material_volume_fraction<celltype>(reference_correction(gp));
                 if (equal_integration_mass_stiffness)
                 {
-                  add_mass_matrix(
-                      shape_functions, integration_factor, solid_material.density(gp), *mass);
+                  add_mass_matrix(shape_functions, integration_factor, density, *mass);
                 }
                 else
                 {
-                  element_mass += solid_material.density(gp) * integration_factor;
+                  element_mass += density * integration_factor;
                   element_volume += integration_factor;
                 }
               }
@@ -353,12 +415,113 @@ void Discret::Elements::SolidEleCalc<celltype, ElementFormulation>::update(
                   .time_step_size = time_step_size,
                   .xi = &xi,
                   .ref_coords = &gp_ref_coord};
-              update_material<celltype>(solid_material, element_properties_, deformation_gradient,
+              update_material<celltype>(solid_material, element_properties_,
+                  material_kinematics<celltype>(
+                      deformation_gradient, gl_strain, reference_correction(gp))
+                      .deformation_gradient,
                   params, context, gp, ele.id());
             });
       });
 
   solid_material.update();
+}
+
+template <Core::FE::CellType celltype, typename ElementFormulation>
+std::vector<Core::LinAlg::Tensor<double, Core::FE::dim<celltype>, Core::FE::dim<celltype>>>
+Discret::Elements::SolidEleCalc<celltype, ElementFormulation>::element_deformation_gradients(
+    const Core::Elements::Element& ele, const Core::FE::Discretization& discretization,
+    const std::vector<int>& lm)
+{
+  const ElementNodes<celltype> nodal_coordinates =
+      evaluate_element_nodes<celltype>(ele, discretization, lm);
+  const PreparationData<ElementFormulation> preparation_data =
+      prepare(ele, nodal_coordinates, history_data_);
+
+  std::vector<Core::LinAlg::Tensor<double, num_dim_, num_dim_>> deformation_gradients(
+      stiffness_matrix_integration_.num_points());
+  Discret::Elements::for_each_gauss_point(nodal_coordinates, element_properties_,
+      stiffness_matrix_integration_,
+      [&](const Core::LinAlg::Tensor<double, num_dim_>& xi,
+          const ShapeFunctionsAndDerivatives<celltype>& shape_functions,
+          const JacobianMapping<celltype>& jacobian_mapping, double integration_factor, int gp)
+      {
+        evaluate(ele, nodal_coordinates, xi, shape_functions, jacobian_mapping, preparation_data,
+            history_data_, gp,
+            [&](const Core::LinAlg::Tensor<double, num_dim_, num_dim_>& deformation_gradient,
+                const Core::LinAlg::SymmetricTensor<double, num_dim_, num_dim_>& gl_strain,
+                const auto& linearization) { deformation_gradients[gp] = deformation_gradient; });
+      });
+  return deformation_gradients;
+}
+
+template <Core::FE::CellType celltype, typename ElementFormulation>
+void Discret::Elements::SolidEleCalc<celltype, ElementFormulation>::receive_transferred_state(
+    const Core::Elements::Element& ele, Mat::So3Material& solid_material,
+    const Core::FE::Discretization& discretization, const std::vector<int>& lm,
+    std::span<const TransferredGaussPointValues> state)
+{
+  if constexpr (!supports_reference_correction<ElementFormulation>)
+    FOUR_C_THROW("Element {} does not support a corrected reference configuration.", ele.id());
+
+  const std::vector<Core::LinAlg::Tensor<double, num_dim_, num_dim_>> deformation_gradients =
+      element_deformation_gradients(ele, discretization, lm);
+  const int num_gp = std::ssize(deformation_gradients);
+  FOUR_C_ASSERT_ALWAYS(std::ssize(state) == num_gp,
+      "Element {} received the state of {} Gauss points, but has {}.", ele.id(), state.size(),
+      num_gp);
+
+  // the history belongs to the transferred deformation gradient (F-bar: up to the mean volume)
+  std::vector<Core::LinAlg::Tensor<double, num_dim_, num_dim_>> material_deformation_gradients(
+      num_gp);
+  for (int gp = 0; gp < num_gp; ++gp)
+  {
+    std::span<const Mat::HistoryTransfer::Value> history = state[gp];
+    const auto transferred =
+        Mat::HistoryTransfer::extract<Mat::HistoryTransfer::PositiveDeterminantTensor>(history);
+    solid_material.receive_transferred_history(gp, history, transferred);
+    material_deformation_gradients[gp] = to_element_dim<num_dim_>(transferred);
+  }
+  if constexpr (std::is_same_v<ElementFormulation, FBarFormulation<celltype>>)
+    set_mean_volume_change(material_deformation_gradients);
+
+  reference_correction_.resize(num_gp);
+  for (int gp = 0; gp < num_gp; ++gp)
+  {
+    reference_correction_[gp] =
+        Core::LinAlg::inv(deformation_gradients[gp]) * material_deformation_gradients[gp];
+  }
+}
+
+template <Core::FE::CellType celltype, typename ElementFormulation>
+std::optional<std::vector<Discret::Elements::TransferredGaussPointValues>>
+Discret::Elements::SolidEleCalc<celltype, ElementFormulation>::gather_state_for_transfer(
+    const Core::Elements::Element& ele, const Mat::So3Material& solid_material,
+    const Core::FE::Discretization& discretization, const std::vector<int>& lm)
+{
+  if constexpr (!supports_reference_correction<ElementFormulation>) return std::nullopt;
+
+  const std::vector<Core::LinAlg::Tensor<double, num_dim_, num_dim_>> deformation_gradients =
+      element_deformation_gradients(ele, discretization, lm);
+  std::vector<TransferredGaussPointValues> state;
+  for (int gp = 0; gp < std::ssize(deformation_gradients); ++gp)
+  {
+    auto history = solid_material.gather_history_for_transfer(gp);
+    if (!history) return std::nullopt;
+    // the out-of-plane stretch of plane stress is not part of the state
+    if constexpr (num_dim_ == 2)
+    {
+      FOUR_C_ASSERT_ALWAYS(
+          element_properties_.plane_assumption != PlaneAssumption::plane_stress || history->empty(),
+          "The state of element {} cannot be transferred: its material has a history, which is "
+          "not supported in plane stress.",
+          ele.id());
+    }
+    const Core::LinAlg::Tensor<double, num_dim_, num_dim_>* correction = reference_correction(gp);
+    state.push_back({Mat::HistoryTransfer::PositiveDeterminantTensor{to_3d<num_dim_>(
+        correction ? deformation_gradients[gp] * *correction : deformation_gradients[gp])}});
+    std::ranges::move(*history, std::back_inserter(state.back()));
+  }
+  return state;
 }
 
 template <Core::FE::CellType celltype, typename ElementFormulation>
@@ -402,10 +565,15 @@ double Discret::Elements::SolidEleCalc<celltype, ElementFormulation>::calculate_
                   .xi = &xi,
                   .ref_coords = &gp_ref_coord};
 
-              double psi = evaluate_material_strain_energy<celltype>(
-                  solid_material, element_properties_, gl_strain, params, context, gp, ele.id());
+              const double psi =
+                  evaluate_material_strain_energy<celltype>(solid_material, element_properties_,
+                      material_kinematics<celltype>(
+                          deformation_gradient, gl_strain, reference_correction(gp))
+                          .gl_strain,
+                      params, context, gp, ele.id());
 
-              intenergy += psi * integration_factor;
+              intenergy += psi * material_volume_fraction<celltype>(reference_correction(gp)) *
+                           integration_factor;
             });
       });
 
@@ -466,20 +634,26 @@ void Discret::Elements::SolidEleCalc<celltype, ElementFormulation>::calculate_st
                   .time_step_size = time_step_size,
                   .xi = &xi,
                   .ref_coords = &gp_ref_coord};
-              const Stress<celltype> stress =
-                  evaluate_material_stress<celltype>(solid_material, element_properties_,
-                      deformation_gradient, gl_strain, params, context, gp, ele.id());
+              const MaterialKinematics<celltype> kinematics = material_kinematics<celltype>(
+                  deformation_gradient, gl_strain, reference_correction(gp));
+              const Stress<celltype> stress = evaluate_material_stress<celltype>(solid_material,
+                  element_properties_, kinematics.deformation_gradient, kinematics.gl_strain,
+                  params, context, gp, ele.id());
 
-              assemble_strain_type_to_matrix_row<celltype>(element_properties_, gl_strain, stress,
-                  deformation_gradient, strainIO.type, strain_data, gp);
-              assemble_stress_type_to_matrix_row(element_properties_, deformation_gradient, stress,
-                  stressIO.type, stress_data, gp);
+              assemble_strain_type_to_matrix_row<celltype>(element_properties_,
+                  kinematics.gl_strain, stress, kinematics.deformation_gradient, strainIO.type,
+                  strain_data, gp);
+              assemble_stress_type_to_matrix_row(element_properties_,
+                  kinematics.deformation_gradient, stress, stressIO.type, stress_data, gp);
 
               if (write_gauss_point_volumes)
               {
                 assemble_gauss_point_volumes_to_matrix_row<celltype, ElementFormulation>(
                     element_properties_, jacobian_mapping, nodal_coordinates, stress,
                     integration_factor, gauss_point_volume_data, gp);
+                // material reference volume
+                gauss_point_volume_data(gp, 0) *=
+                    material_volume_fraction<celltype>(reference_correction(gp));
               }
             });
       });
@@ -597,6 +771,11 @@ Discret::Elements::SolidEleCalc<celltype, ElementFormulation>::get_normal_cauchy
     const Core::LinAlg::Tensor<double, 3>& n, const Core::LinAlg::Tensor<double, 3>& dir,
     CauchyNDirLinearizations<3>& linearizations)
 {
+  FOUR_C_ASSERT_ALWAYS(reference_correction_.empty(),
+      "The Cauchy stress of element {} is not implemented for a corrected reference configuration "
+      "after a mesh regularization.",
+      ele.id());
+
   if constexpr (has_gauss_point_history<ElementFormulation>)
   {
     FOUR_C_THROW(
