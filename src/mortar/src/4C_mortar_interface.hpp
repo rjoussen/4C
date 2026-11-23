@@ -716,6 +716,15 @@ namespace Mortar
     const Teuchos::ParameterList& interface_params() const { return imortar_; };
 
     /*!
+    \brief Enlarge all search boxes, in addition to the GEOMETRIC SEARCH inflation
+
+    E.g., to find the partners of elements that move far within one evaluation.
+
+    \param margin Absolute length added to the search boxes
+    */
+    void set_search_margin(const double margin) { search_margin_ = margin; }
+
+    /*!
     \brief Get quadratic 2d/3d slave element flag
 
     Returns TRUE if at least one higher-order 2d/3d slave element in interface.
@@ -1829,6 +1838,9 @@ namespace Mortar
 
     //! data container holding all geometric search related parameters
     std::shared_ptr<Core::GeometricSearch::GeometricSearchParams> geometric_search_params_ptr_;
+
+    //! absolute enlargement of the search boxes (see set_search_margin())
+    double search_margin_ = 0.0;
 
     //! This object handles all geometric search related visualization output.
     std::shared_ptr<Core::GeometricSearch::GeometricSearchVisualization>

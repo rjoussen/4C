@@ -80,9 +80,26 @@ namespace Adapter
         std::shared_ptr<Core::FE::Discretization> source_dis, std::vector<int> coupleddof,
         const std::string& couplingcond);
 
-    virtual void setup_spring_dashpot(std::shared_ptr<Core::FE::Discretization> target_dis,
-        std::shared_ptr<Core::FE::Discretization> source_dis,
-        const Core::Conditions::Condition& spring, const int coupling_id, MPI_Comm comm);
+    /*!
+     * @brief Set up the coupling of given nodes and elements with given parameters
+     *
+     * For interfaces that are not defined by input conditions, e.g., generated ones.
+     *
+     * @param target_dis Discretization of the target nodes
+     * @param source_dis Discretization of the source nodes
+     * @param coupleddof Coupled degrees of freedom of a node (1: coupled, 0: not coupled)
+     * @param target_nodes, target_elements Nodes and elements of the target side
+     * @param source_nodes, source_elements Nodes and elements of the source side; the keys of the
+     * elements are the ids of the mortar elements
+     * @param parameters Mortar and contact parameters of the coupling
+     */
+    void setup_from_nodes_and_elements(const std::shared_ptr<Core::FE::Discretization>& target_dis,
+        const std::shared_ptr<Core::FE::Discretization>& source_dis,
+        const std::vector<int>& coupleddof, std::map<int, Core::Nodes::Node*> target_nodes,
+        std::map<int, std::shared_ptr<Core::Elements::Element>> target_elements,
+        std::map<int, Core::Nodes::Node*> source_nodes,
+        std::map<int, std::shared_ptr<Core::Elements::Element>> source_elements,
+        Teuchos::ParameterList parameters);
 
     virtual void integrate_lin_d(const std::string& statename,
         const std::shared_ptr<Core::LinAlg::Vector<double>> vec,
@@ -206,6 +223,10 @@ namespace Adapter
 
     */
     virtual void matrix_row_col_transform();
+
+    /// whether the gap holds weighted gaps times normals per source dof (Cartesian constraints)
+    /// instead of weighted gaps per source node
+    [[nodiscard]] bool gap_per_dof() const;
 
     /// check setup call
     const bool& is_setup() const { return issetup_; };

@@ -76,6 +76,28 @@ void Adapter::CouplingNonLinMortar::setup(std::shared_ptr<Core::FE::Discretizati
   std::map<int, std::shared_ptr<Core::Elements::Element>> target_elements;
   std::map<int, std::shared_ptr<Core::Elements::Element>> source_elements;
 
+  // read the mortar conditions and set probtype
+  read_mortar_condition(target_dis, source_dis, coupleddof, couplingcond, input,
+      target_global_nodes, source_global_nodes, target_elements, source_elements);
+
+  setup_from_nodes_and_elements(target_dis, source_dis, coupleddof, std::move(target_global_nodes),
+      std::move(target_elements), std::move(source_global_nodes), std::move(source_elements),
+      input);
+}
+
+
+void Adapter::CouplingNonLinMortar::setup_from_nodes_and_elements(
+    const std::shared_ptr<Core::FE::Discretization>& target_dis,
+    const std::shared_ptr<Core::FE::Discretization>& source_dis, const std::vector<int>& coupleddof,
+    std::map<int, Core::Nodes::Node*> target_global_nodes,
+    std::map<int, std::shared_ptr<Core::Elements::Element>> target_elements,
+    std::map<int, Core::Nodes::Node*> source_global_nodes,
+    std::map<int, std::shared_ptr<Core::Elements::Element>> source_elements,
+    Teuchos::ParameterList input)
+{
+  myrank_ = Core::Communication::my_mpi_rank(target_dis->get_comm());
+  comm_ = target_dis->get_comm();
+
   std::shared_ptr<CONTACT::Interface> interface;
 
   // number of dofs per node based on the coupling vector coupleddof
@@ -85,10 +107,6 @@ void Adapter::CouplingNonLinMortar::setup(std::shared_ptr<Core::FE::Discretizati
   int numcoupleddof = 0;
   for (int ii = 0; ii < dof; ++ii)
     if (coupleddof[ii] == 1) numcoupleddof += 1;
-
-  // read the mortar conditions and set probtype
-  read_mortar_condition(target_dis, source_dis, coupleddof, couplingcond, input,
-      target_global_nodes, source_global_nodes, target_elements, source_elements);
 
   // add contact nodes to interface discr.
   add_mortar_nodes(target_dis, source_dis, coupleddof, input, target_global_nodes,
@@ -330,23 +348,13 @@ void Adapter::CouplingNonLinMortar::add_mortar_elements(
   // get problem dimension (2D or 3D) and create (Mortar::Interface)
   const int dim = problem->n_dim();
 
-  int nodeoffset = 0;
-
-  // If target_dis==source_dis, the element numbering is right without offset
-  int eleoffset = 0;
-  if (target_dis.get() != source_dis.get())
-  {
-    int num_target_mortar_elements = target_elements.size();
-    eleoffset = Core::Communication::sum_all(num_target_mortar_elements, comm_);
-  }
-
   // feeding target elements to the interface
   std::map<int, std::shared_ptr<Core::Elements::Element>>::const_iterator elemiter;
   for (elemiter = target_elements.begin(); elemiter != target_elements.end(); ++elemiter)
   {
     std::shared_ptr<Core::Elements::Element> ele = elemiter->second;
-    std::shared_ptr<CONTACT::Element> cele = std::make_shared<CONTACT::Element>(
-        ele->id(), ele->owner(), ele->shape(), ele->num_node(), ele->node_ids(), false, isnurbs);
+    std::shared_ptr<CONTACT::Element> cele = std::make_shared<CONTACT::Element>(elemiter->first,
+        ele->owner(), ele->shape(), ele->num_node(), ele->node_ids(), false, isnurbs);
 
     if (isnurbs)
     {
@@ -376,51 +384,31 @@ void Adapter::CouplingNonLinMortar::add_mortar_elements(
   for (elemiter = source_elements.begin(); elemiter != source_elements.end(); ++elemiter)
   {
     std::shared_ptr<Core::Elements::Element> ele = elemiter->second;
+    std::shared_ptr<CONTACT::Element> cele = std::make_shared<CONTACT::Element>(elemiter->first,
+        ele->owner(), ele->shape(), ele->num_node(), ele->node_ids(), true, isnurbs);
 
-    // Here, we have to distinguish between standard and sliding ale since mortar elements are
-    // generated from the identical element sets in the case of sliding ale Therefore, we introduce
-    // an element offset AND a node offset for the the source mortar elements
-    if (true)  //(slidingale==false)
+    if (isnurbs)
     {
-      std::shared_ptr<CONTACT::Element> cele = std::make_shared<CONTACT::Element>(
-          ele->id(), ele->owner(), ele->shape(), ele->num_node(), ele->node_ids(), true, isnurbs);
+      std::shared_ptr<Core::FE::Nurbs::NurbsDiscretization> nurbsdis =
+          std::dynamic_pointer_cast<Core::FE::Nurbs::NurbsDiscretization>(source_dis);
 
-      if (isnurbs)
-      {
-        std::shared_ptr<Core::FE::Nurbs::NurbsDiscretization> nurbsdis =
-            std::dynamic_pointer_cast<Core::FE::Nurbs::NurbsDiscretization>(source_dis);
+      std::shared_ptr<Core::FE::Nurbs::Knotvector> knots = (*nurbsdis).get_knot_vector();
+      std::vector<Core::LinAlg::SerialDenseVector> parentknots(dim);
+      std::vector<Core::LinAlg::SerialDenseVector> mortarknots(dim - 1);
 
-        std::shared_ptr<Core::FE::Nurbs::Knotvector> knots = (*nurbsdis).get_knot_vector();
-        std::vector<Core::LinAlg::SerialDenseVector> parentknots(dim);
-        std::vector<Core::LinAlg::SerialDenseVector> mortarknots(dim - 1);
+      std::shared_ptr<Core::Elements::FaceElement> faceele =
+          std::dynamic_pointer_cast<Core::Elements::FaceElement>(ele);
+      double normalfac = 0.0;
+      bool zero_size = knots->get_boundary_ele_and_parent_knots(parentknots, mortarknots, normalfac,
+          faceele->parent_target_element()->id(), faceele->face_target_number());
 
-        std::shared_ptr<Core::Elements::FaceElement> faceele =
-            std::dynamic_pointer_cast<Core::Elements::FaceElement>(ele);
-        double normalfac = 0.0;
-        bool zero_size = knots->get_boundary_ele_and_parent_knots(parentknots, mortarknots,
-            normalfac, faceele->parent_target_element()->id(), faceele->face_target_number());
-
-        // store nurbs specific data to node
-        cele->zero_sized() = zero_size;
-        cele->knots() = mortarknots;
-        cele->normal_fac() = normalfac;
-      }
-
-      interface->add_element(cele);
+      // store nurbs specific data to node
+      cele->zero_sized() = zero_size;
+      cele->knots() = mortarknots;
+      cele->normal_fac() = normalfac;
     }
-    else
-    {
-      std::vector<int> nidsoff;
-      for (int i = 0; i < ele->num_node(); i++)
-      {
-        nidsoff.push_back(ele->node_ids()[ele->num_node() - 1 - i] + nodeoffset);
-      }
 
-      std::shared_ptr<CONTACT::Element> cele = std::make_shared<CONTACT::Element>(
-          ele->id() + eleoffset, ele->owner(), ele->shape(), ele->num_node(), nidsoff.data(), true);
-
-      interface->add_element(cele);
-    }
+    interface->add_element(cele);
   }
 }
 
@@ -441,13 +429,22 @@ void Adapter::CouplingNonLinMortar::init_matrices()
   T_ = std::make_shared<Core::LinAlg::SparseMatrix>(*source_dof_row_map_, 81, false, false);
   N_ = std::make_shared<Core::LinAlg::SparseMatrix>(*source_dof_row_map_, 81, false, false);
 
-  gap_ = std::make_shared<Core::LinAlg::Vector<double>>(*source_node_row_map_, true);
+  // the weighted gaps are nodal values, or their products with the normals in Cartesian directions
+  gap_ = std::make_shared<Core::LinAlg::Vector<double>>(
+      gap_per_dof() ? *source_dof_row_map_ : *source_node_row_map_, true);
 
   // init as fe matrix --> nonlocal assembly
   DLin_ = std::make_shared<Core::LinAlg::SparseMatrix>(
       *source_dof_row_map_, 81, true, false, Core::LinAlg::SparseMatrix::FE_MATRIX);
   MLin_ = std::make_shared<Core::LinAlg::SparseMatrix>(
       *target_dof_row_map_, 81, true, false, Core::LinAlg::SparseMatrix::FE_MATRIX);
+}
+
+
+bool Adapter::CouplingNonLinMortar::gap_per_dof() const
+{
+  return Teuchos::getIntegralValue<CONTACT::ConstraintDirection>(interface_->interface_params(),
+             "CONSTRAINT_DIRECTIONS") == CONTACT::ConstraintDirection::xyz;
 }
 
 
@@ -460,8 +457,9 @@ void Adapter::CouplingNonLinMortar::complete_interface(
 {
   auto* problem = &problem_;
 
+  // the parameters of this coupling decide on the redistribution
   const Teuchos::ParameterList& input =
-      problem->mortar_coupling_params().sublist("PARALLEL REDISTRIBUTION");
+      interface->interface_params().sublist("PARALLEL REDISTRIBUTION");
   const Mortar::ParallelRedist parallelRedist =
       Teuchos::getIntegralValue<Mortar::ParallelRedist>(input, "PARALLEL_REDIST");
 
@@ -523,200 +521,6 @@ void Adapter::CouplingNonLinMortar::complete_interface(
 
 
 /*----------------------------------------------------------------------*
- | setup contact elements for spring dashpot condition     pfaller Apr15|
- *----------------------------------------------------------------------*/
-void Adapter::CouplingNonLinMortar::setup_spring_dashpot(
-    std::shared_ptr<Core::FE::Discretization> target_dis,
-    std::shared_ptr<Core::FE::Discretization> source_dis, const Core::Conditions::Condition& spring,
-    const int coupling_id, MPI_Comm comm)
-{
-  auto* problem = &problem_;
-
-  if (Core::Communication::my_mpi_rank(comm) == 0)
-    std::cout << "Generating CONTACT interface for spring dashpot condition...\n" << std::endl;
-
-  // initialize maps for row nodes
-  std::map<int, Core::Nodes::Node*> source_nodes;
-  std::map<int, Core::Nodes::Node*> target_nodes;
-
-  // initialize maps for column nodes
-  std::map<int, Core::Nodes::Node*> source_global_nodes;
-  std::map<int, Core::Nodes::Node*> target_global_nodes;
-
-  // initialize maps for elements
-  std::map<int, std::shared_ptr<Core::Elements::Element>> source_elements;
-  std::map<int, std::shared_ptr<Core::Elements::Element>> target_elements;
-
-  // get the conditions for the current evaluation we use the SpringDashpot condition as a
-  // substitute for the mortar source surface
-  std::vector<const Core::Conditions::Condition*> conds_target;
-  std::vector<const Core::Conditions::Condition*> conds_source;
-
-  // Coupling condition is defined by "DESIGN SURF SPRING DASHPOT COUPLING CONDITIONS"
-  std::vector<const Core::Conditions::Condition*> coup_conds;
-  source_dis->get_condition("RobinSpringDashpotCoupling", coup_conds);
-
-  // number of coupling conditions
-  const int n_coup_conds = (int)coup_conds.size();
-  if (!n_coup_conds)
-    FOUR_C_THROW("No section DESIGN SURF ROBIN SPRING DASHPOT COUPLING CONDITIONS found.");
-
-  // source surface = spring dashpot condition
-  conds_source.push_back(&(spring));
-
-  // find target surface: loop all coupling conditions
-  for (int i = 0; i < n_coup_conds; i++)
-  {
-    if (coup_conds[i]->parameters().get<int>("COUPLING") == (coupling_id))
-      conds_target.push_back(coup_conds[i]);
-  }
-  if (!conds_target.size()) FOUR_C_THROW("Coupling ID not found.");
-
-  Core::Conditions::find_condition_objects(
-      *source_dis, source_nodes, source_global_nodes, source_elements, conds_source);
-  Core::Conditions::find_condition_objects(
-      *target_dis, target_nodes, target_global_nodes, target_elements, conds_target);
-
-  // get mortar coupling parameters
-  Teuchos::ParameterList input;
-  // set default values
-  input.setParameters(problem->mortar_coupling_params());
-  input.setParameters(problem->contact_dynamic_params());
-  input.setParameters(problem->wear_params());
-  input.set<CONTACT::Problemtype>("PROBTYPE", CONTACT::Problemtype::other);
-
-  // is this a nurbs problem?
-  Core::FE::ShapeFunctionType distype = problem->spatial_approximation_type();
-  switch (distype)
-  {
-    case Core::FE::ShapeFunctionType::nurbs:
-    {
-      // ***
-      FOUR_C_THROW("nurbs for fsi mortar not supported!");
-      input.set<bool>("NURBS", true);
-      break;
-    }
-    default:
-    {
-      input.set<bool>("NURBS", false);
-      break;
-    }
-  }
-
-  // as two half pass approach is not implemented for this approach set false
-  input.set<bool>("Two_half_pass", false);
-
-  // get problem dimension (2D or 3D) and create (Mortar::Interface)
-  const int dim = problem->n_dim();
-
-  // generate contact interface
-  std::shared_ptr<CONTACT::Interface> interface =
-      CONTACT::Interface::create(0, comm, dim, input, false);
-
-  // feeding nodes to the interface including ghosted nodes
-  std::map<int, Core::Nodes::Node*>::const_iterator nodeiter;
-
-  // feeding elements to the interface
-  std::map<int, std::shared_ptr<Core::Elements::Element>>::const_iterator elemiter;
-
-  // eleoffset is necessary because source and target elements are from different conditions
-  const int eleoffset = target_dis->element_row_map()->max_all_gid() + 1;
-
-  // TARGET NODES
-  // feeding target nodes to the interface including ghosted nodes
-  for (nodeiter = target_global_nodes.begin(); nodeiter != target_global_nodes.end(); ++nodeiter)
-  {
-    Core::Nodes::Node* node = nodeiter->second;
-
-    std::shared_ptr<CONTACT::Node> mrtrnode = std::make_shared<CONTACT::FriNode>(
-        node->id(), node->x(), node->owner(), target_dis->dof(node), false, false, false);
-
-    interface->add_node(mrtrnode);
-  }
-
-  // SOURCE NODES
-  // feeding source nodes to the interface including ghosted nodes
-  for (nodeiter = source_global_nodes.begin(); nodeiter != source_global_nodes.end(); ++nodeiter)
-  {
-    Core::Nodes::Node* node = nodeiter->second;
-
-    std::shared_ptr<CONTACT::Node> mrtrnode = std::make_shared<CONTACT::FriNode>(
-        node->id(), node->x(), node->owner(), source_dis->dof(node), true, true, false);
-
-    interface->add_node(mrtrnode);
-  }
-
-  // TARGET ELEMENTS
-  // feeding target elements to the interface
-  for (elemiter = target_elements.begin(); elemiter != target_elements.end(); ++elemiter)
-  {
-    std::shared_ptr<Core::Elements::Element> ele = elemiter->second;
-
-    std::shared_ptr<CONTACT::Element> mrtrele = std::make_shared<CONTACT::Element>(
-        ele->id(), ele->owner(), ele->shape(), ele->num_node(), ele->node_ids(), false);
-
-    interface->add_element(mrtrele);
-  }
-
-  // SOURCE ELEMENTS
-  // feeding source elements to the interface
-  for (elemiter = source_elements.begin(); elemiter != source_elements.end(); ++elemiter)
-  {
-    std::shared_ptr<Core::Elements::Element> ele = elemiter->second;
-
-    std::shared_ptr<CONTACT::Element> mrtrele = std::make_shared<CONTACT::Element>(
-        ele->id() + eleoffset, ele->owner(), ele->shape(), ele->num_node(), ele->node_ids(), true);
-
-    interface->add_element(mrtrele);
-  }
-
-  /* Finalize the interface construction
-   *
-   * If this is the final parallel distribution, we need to assign degrees of freedom during
-   * during fill_complete(). If parallel redistribution is enabled, there will be another call to
-   * fill_complete(), so we skip this expensive operation here and do it later. DOFs have to be
-   * assigned only once!
-   */
-  {
-    bool isFinalDistribution = false;
-    const Teuchos::ParameterList& input =
-        problem->mortar_coupling_params().sublist("PARALLEL REDISTRIBUTION");
-    if (Teuchos::getIntegralValue<Mortar::ParallelRedist>(input, "PARALLEL_REDIST") ==
-            Mortar::ParallelRedist::redist_none or
-        Core::Communication::num_mpi_ranks(comm_) == 1)
-      isFinalDistribution = true;
-
-    interface->fill_complete(problem->discretization_map(), problem->binning_strategy_params(),
-        problem->output_control_file(), problem->spatial_approximation_type(), isFinalDistribution);
-  }
-
-  // store old row maps (before parallel redistribution)
-  source_dof_row_map_ = std::make_shared<Core::LinAlg::Map>(*interface->source_row_dofs());
-  target_dof_row_map_ = std::make_shared<Core::LinAlg::Map>(*interface->target_row_dofs());
-
-  // store interface
-  interface_ = interface;
-
-  // interface displacement (=0) has to be merged from source and target discretization
-  std::shared_ptr<Core::LinAlg::Map> dofrowmap =
-      Core::LinAlg::merge_map(target_dof_row_map_, source_dof_row_map_, false);
-  std::shared_ptr<Core::LinAlg::Vector<double>> dispn =
-      std::make_shared<Core::LinAlg::Vector<double>>(*dofrowmap, true);
-
-  // set displacement state in mortar interface
-  interface_->set_state(Mortar::state_new_displacement, *dispn);
-
-  // in the following two steps MORTAR does all the work
-  interface_->initialize();
-
-  // set setup flag
-  issetup_ = true;
-
-  return;
-}
-
-
-/*----------------------------------------------------------------------*
  |  print interface                                         farah 10/14|
  *----------------------------------------------------------------------*/
 void Adapter::CouplingNonLinMortar::print_interface(std::ostream& os) { interface_->print(os); }
@@ -729,8 +533,6 @@ void Adapter::CouplingNonLinMortar::integrate_lin_d(const std::string& statename
     const std::shared_ptr<Core::LinAlg::Vector<double>> vec,
     const std::shared_ptr<Core::LinAlg::Vector<double>> veclm)
 {
-  auto* problem = &problem_;
-
   // safety check
   check_setup();
 
@@ -769,7 +571,7 @@ void Adapter::CouplingNonLinMortar::integrate_lin_d(const std::string& statename
   // check for parallel redistribution
   bool parredist = false;
   const Teuchos::ParameterList& input =
-      problem->mortar_coupling_params().sublist("PARALLEL REDISTRIBUTION");
+      interface_->interface_params().sublist("PARALLEL REDISTRIBUTION");
   if (Teuchos::getIntegralValue<Mortar::ParallelRedist>(input, "PARALLEL_REDIST") !=
       Mortar::ParallelRedist::redist_none)
     parredist = true;
@@ -839,8 +641,6 @@ void Adapter::CouplingNonLinMortar::integrate_lin_dm(const std::string& statenam
  *----------------------------------------------------------------------*/
 void Adapter::CouplingNonLinMortar::matrix_row_col_transform()
 {
-  auto* problem = &problem_;
-
   // call base function
   Coupling::Adapter::CouplingMortar::matrix_row_col_transform();
 
@@ -850,7 +650,7 @@ void Adapter::CouplingNonLinMortar::matrix_row_col_transform()
   // check for parallel redistribution
   bool parredist = false;
   const Teuchos::ParameterList& input =
-      problem->mortar_coupling_params().sublist("PARALLEL REDISTRIBUTION");
+      interface_->interface_params().sublist("PARALLEL REDISTRIBUTION");
   if (Teuchos::getIntegralValue<Mortar::ParallelRedist>(input, "PARALLEL_REDIST") !=
       Mortar::ParallelRedist::redist_none)
     parredist = true;
@@ -886,7 +686,8 @@ void Adapter::CouplingNonLinMortar::matrix_row_col_transform()
     if (gap_ != nullptr)
     {
       std::shared_ptr<Core::LinAlg::Vector<double>> pgap =
-          std::make_shared<Core::LinAlg::Vector<double>>(*p_source_node_row_map_, true);
+          std::make_shared<Core::LinAlg::Vector<double>>(
+              gap_per_dof() ? *psource_dof_row_map_ : *p_source_node_row_map_, true);
       Core::LinAlg::export_to(*gap_, *pgap);
       gap_ = pgap;
     }

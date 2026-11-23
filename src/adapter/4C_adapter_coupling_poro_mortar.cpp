@@ -105,8 +105,8 @@ void Adapter::CouplingPoroMortar::add_mortar_elements(
   for (elemiter = target_elements.begin(); elemiter != target_elements.end(); ++elemiter)
   {
     std::shared_ptr<Core::Elements::Element> ele = elemiter->second;
-    std::shared_ptr<CONTACT::Element> cele = std::make_shared<CONTACT::Element>(
-        ele->id(), ele->owner(), ele->shape(), ele->num_node(), ele->node_ids(), false, isnurbs);
+    std::shared_ptr<CONTACT::Element> cele = std::make_shared<CONTACT::Element>(elemiter->first,
+        ele->owner(), ele->shape(), ele->num_node(), ele->node_ids(), false, isnurbs);
 
     std::shared_ptr<Core::Elements::FaceElement> faceele =
         std::dynamic_pointer_cast<Core::Elements::FaceElement>(ele);
@@ -173,8 +173,8 @@ void Adapter::CouplingPoroMortar::add_mortar_elements(
   {
     std::shared_ptr<Core::Elements::Element> ele = elemiter->second;
 
-    std::shared_ptr<CONTACT::Element> cele = std::make_shared<CONTACT::Element>(
-        ele->id(), ele->owner(), ele->shape(), ele->num_node(), ele->node_ids(), true, isnurbs);
+    std::shared_ptr<CONTACT::Element> cele = std::make_shared<CONTACT::Element>(elemiter->first,
+        ele->owner(), ele->shape(), ele->num_node(), ele->node_ids(), true, isnurbs);
 
     std::shared_ptr<Core::Elements::FaceElement> faceele =
         std::dynamic_pointer_cast<Core::Elements::FaceElement>(ele);

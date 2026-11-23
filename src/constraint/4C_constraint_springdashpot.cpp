@@ -8,6 +8,7 @@
 #include "4C_constraint_springdashpot.hpp"
 
 #include "4C_adapter_coupling_nonlin_mortar.hpp"
+#include "4C_contact_input.hpp"
 #include "4C_contact_interface.hpp"
 #include "4C_fem_condition_utils.hpp"
 #include "4C_fem_general_cell_type.hpp"
@@ -24,6 +25,7 @@
 #include "4C_linalg_fixedsizematrix.hpp"
 #include "4C_linalg_utils_sparse_algebra_assemble.hpp"
 #include "4C_linalg_utils_sparse_algebra_manipulation.hpp"
+#include "4C_mortar_input.hpp"
 #include "4C_shell7p_ele.hpp"
 #include "4C_shell7p_ele_scatra.hpp"
 #include "4C_shell7p_line.hpp"
@@ -1266,13 +1268,56 @@ void Constraints::SpringDashpot::initialize_cur_surf_normal()
 {
   auto& problem = *Global::Problem::instance();
 
-  // create MORTAR interface
+  if (Core::Communication::my_mpi_rank(actdisc_->get_comm()) == 0)
+    std::cout << "Generating CONTACT interface for spring dashpot condition...\n" << std::endl;
+
+  // the spring dashpot surface is the source side, the coupling surfaces with its id the target
+  // side
+  std::vector<const Core::Conditions::Condition*> coupling_conditions;
+  actdisc_->get_condition("RobinSpringDashpotCoupling", coupling_conditions);
+  if (coupling_conditions.empty())
+    FOUR_C_THROW("No section DESIGN SURF ROBIN SPRING DASHPOT COUPLING CONDITIONS found.");
+  std::vector<const Core::Conditions::Condition*> target_conditions;
+  for (const Core::Conditions::Condition* condition : coupling_conditions)
+    if (condition->parameters().get<int>("COUPLING") == coupling_)
+      target_conditions.push_back(condition);
+  if (target_conditions.empty()) FOUR_C_THROW("Coupling ID not found.");
+
+  std::vector<const Core::Conditions::Condition*> source_conditions = {spring_};
+  std::map<int, Core::Nodes::Node*> source_row_nodes, source_nodes, target_row_nodes, target_nodes;
+  std::map<int, std::shared_ptr<Core::Elements::Element>> source_elements, target_elements;
+  Core::Conditions::find_condition_objects(
+      *actdisc_, source_row_nodes, source_nodes, source_elements, source_conditions);
+  Core::Conditions::find_condition_objects(
+      *actdisc_, target_row_nodes, target_nodes, target_elements, target_conditions);
+
+  // the ids of the elements of the two conditions may coincide
+  const int element_offset = actdisc_->element_row_map()->max_all_gid() + 1;
+  std::map<int, std::shared_ptr<Core::Elements::Element>> offset_source_elements;
+  for (const auto& [id, element] : source_elements)
+    offset_source_elements.emplace(id + element_offset, element);
+
+  if (problem.spatial_approximation_type() == Core::FE::ShapeFunctionType::nurbs)
+    FOUR_C_THROW("nurbs for fsi mortar not supported!");
+  Teuchos::ParameterList parameters;
+  parameters.setParameters(problem.mortar_coupling_params());
+  parameters.setParameters(problem.contact_dynamic_params());
+  parameters.setParameters(problem.wear_params());
+  parameters.set<CONTACT::Problemtype>("PROBTYPE", CONTACT::Problemtype::other);
+  parameters.set<bool>("NURBS", false);
+  parameters.set<bool>("Two_half_pass", false);
+  // the normals and gaps of the nodes of this processor are evaluated here, so the interface keeps
+  // the distribution of the discretization
+  parameters.sublist("PARALLEL REDISTRIBUTION")
+      .set<Mortar::ParallelRedist>("PARALLEL_REDIST", Mortar::ParallelRedist::redist_none);
+
+  // create CONTACT elements at interface for normal and gap calculation
   mortar_ = std::make_shared<Adapter::CouplingNonLinMortar>(problem, problem.n_dim(),
       problem.mortar_coupling_params(), problem.contact_dynamic_params(),
       problem.spatial_approximation_type());
-
-  // create CONTACT elements at interface for normal and gap calculation
-  mortar_->setup_spring_dashpot(actdisc_, actdisc_, *spring_, coupling_, actdisc_->get_comm());
+  mortar_->setup_from_nodes_and_elements(actdisc_, actdisc_, std::vector<int>(problem.n_dim(), 1),
+      std::move(target_nodes), std::move(target_elements), std::move(source_nodes),
+      std::move(offset_source_elements), parameters);
 
   // create temp vectors for gap initialization
   std::map<int, std::map<int, double>> tmpdgap_;
