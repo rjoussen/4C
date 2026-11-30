@@ -304,6 +304,84 @@ namespace
     }
   }
 
+  /// thermoelastic part T stm : dE/dt of the mechanical heat source and its derivatives, i.e., the
+  /// heat source at the given strain rate minus the heat source at vanishing strain rate
+  Mat::ThermoMechanicalHeatSource evaluate_thermoelastic_heat_source(
+      Mat::Trait::ThermoSolid& material, const Core::LinAlg::Tensor<double, 3, 3>& F,
+      const double T, const Core::LinAlg::SymmetricTensor<double, 3, 3>& strain_rate,
+      const Mat::EvaluationContext<3>& context)
+  {
+    const auto heat_source = [&](const Core::LinAlg::SymmetricTensor<double, 3, 3>& rate)
+    {
+      return material.evaluate_mechanical_heat_source(
+          T, Mat::DeformationState(green_lagrange(F), F), rate, context, gp, ele_gid);
+    };
+    const Mat::ThermoMechanicalHeatSource Q = heat_source(strain_rate);
+    const Mat::ThermoMechanicalHeatSource Q_without_rate = heat_source({});
+    return {.value = Q.value - Q_without_rate.value,
+        .derivative_wrt_temperature =
+            Q.derivative_wrt_temperature - Q_without_rate.derivative_wrt_temperature,
+        .derivative_wrt_strain = Q.derivative_wrt_strain - Q_without_rate.derivative_wrt_strain,
+        // only the thermoelastic heating depends on the strain rate
+        .derivative_wrt_strain_rate = Q.derivative_wrt_strain_rate};
+  }
+
+  const Core::LinAlg::SymmetricTensor<double, 3, 3> strain_rate = Core::LinAlg::assume_symmetry(
+      Core::LinAlg::Tensor<double, 3, 3>{{{1.0, 0.2, 0.1}, {0.2, -0.5, 0.3}, {0.1, 0.3, 0.8}}});
+
+  TEST_P(MultiplicativeSplitDefgradElastHyperViscoplastWithTemperatureTest,
+      ThermoelasticHeatSourceEqualsTemperatureTimesStressTemperatureModulus)
+  {
+    const Mat::ThermoMechanicalHeatSource Q_te = evaluate_thermoelastic_heat_source(
+        *multiplicative_split_, F_, *temperature_, strain_rate, context_);
+    const Core::LinAlg::SymmetricTensor<double, 3, 3> stm =
+        Q_te.derivative_wrt_strain_rate / *temperature_;
+
+    ASSERT_GT(max_abs(stm), 0.0) << "the stress-temperature modulus vanishes";
+    EXPECT_NEAR(Q_te.value, *temperature_ * Core::LinAlg::ddot(stm, strain_rate),
+        1.0e-12 * std::abs(Q_te.value));
+
+    // without plastic flow, the inelastic deformation gradient does not change and the
+    // stress-temperature modulus is the derivative of the stress w.r.t. temperature
+    if (plastic_state_ == PlasticState::elastic)
+    {
+      const auto stress = [&](const double T) { return evaluate(F_, T).stress; };
+      expect_near_central_difference(
+          stm, Core::Utils::evaluate_derivative_central_differences(stress, *temperature_, 1.0e-3));
+    }
+  }
+
+  TEST_P(MultiplicativeSplitDefgradElastHyperViscoplastWithTemperatureTest,
+      ThermoelasticHeatSourceDerivativesEqualCentralDifference)
+  {
+    const auto thermoelastic_heat_source =
+        [&](const Core::LinAlg::Tensor<double, 3, 3>& F, const double T)
+    {
+      return evaluate_thermoelastic_heat_source(
+          *multiplicative_split_, F, T, strain_rate, context_);
+    };
+    const Mat::ThermoMechanicalHeatSource Q_te = thermoelastic_heat_source(F_, *temperature_);
+
+    // analytic: dQ_te/dF_kl = dQ_te/dE_mn dE_mn/dF_kl = F_km dQ_te/dE_ml (at fixed strain rate)
+    const Core::LinAlg::Tensor<double, 3, 3> dQ_te_dF =
+        Core::LinAlg::einsum<"km", "ml">(F_, Q_te.derivative_wrt_strain);
+
+    const auto Q_te_of_F = [&](const Core::LinAlg::Tensor<double, 3, 3>& F)
+    { return thermoelastic_heat_source(F, *temperature_).value; };
+    const auto dQ_te_dF_cd =
+        Core::Utils::evaluate_derivative_central_differences(Q_te_of_F, F_, 1.0e-7);
+
+    const auto Q_te_of_T = [&](const double T) { return thermoelastic_heat_source(F_, T).value; };
+    expect_near_central_difference(Q_te.derivative_wrt_temperature,
+        Core::Utils::evaluate_derivative_central_differences(Q_te_of_T, *temperature_, 1.0e-3));
+
+    // without plastic flow, the stress-temperature modulus does not depend on the deformation
+    if (plastic_state_ == PlasticState::elastic)
+      FOUR_C_EXPECT_NEAR(dQ_te_dF, dQ_te_dF_cd, 1.0e-12);
+    else
+      expect_near_central_difference(dQ_te_dF, dQ_te_dF_cd);
+  }
+
   INSTANTIATE_TEST_SUITE_P(ElasticSummandsMatBehaviorsAndStates,
       MultiplicativeSplitDefgradElastHyperViscoplastWithTemperatureTest,
       ::testing::Combine(::testing::ValuesIn(EnumTools::enum_values<ElasticSummands>()),

@@ -168,7 +168,8 @@ namespace
   }
 
   /// Checks the thermal expansion stress of an ElastHyper material with the given elastic summands:
-  /// its derivative w.r.t. temperature equals central differences of the stress.
+  /// its first and second derivative w.r.t. temperature equal central differences of the stress
+  /// and of the first derivative, respectively.
   class ThermalExpansionStressTest
       : public ::testing::TestWithParam<
             MultiplicativeSplitDefgradElastHyperTestUtils::ElasticSummands>
@@ -184,11 +185,12 @@ namespace
               MultiplicativeSplitDefgradElastHyperTestUtils::matid_elast_hyper);
     }
 
-    [[nodiscard]] Mat::ThermalExpansionStress evaluate(const double delta_temperature) const
+    [[nodiscard]] Mat::ThermalExpansionStress evaluate(
+        const double delta_temperature, const int max_temperature_derivative_order) const
     {
       return Mat::evaluate_thermal_expansion_stress(*elast_hyper_, 1.0e-5, delta_temperature,
           context_, MultiplicativeSplitDefgradElastHyperTestUtils::gp,
-          MultiplicativeSplitDefgradElastHyperTestUtils::ele_gid);
+          MultiplicativeSplitDefgradElastHyperTestUtils::ele_gid, max_temperature_derivative_order);
     }
 
     const Mat::EvaluationContext<3> context_{
@@ -196,15 +198,23 @@ namespace
     std::shared_ptr<Mat::So3Material> elast_hyper_;
   };
 
-  TEST_P(ThermalExpansionStressTest, TemperatureDerivativeEqualsCentralDifference)
+  TEST_P(ThermalExpansionStressTest, TemperatureDerivativesEqualCentralDifference)
   {
     constexpr double delta_temperature = 20.0;
-    const Mat::ThermalExpansionStress ST = evaluate(delta_temperature);
+    const Mat::ThermalExpansionStress ST = evaluate(delta_temperature, 2);
+    ASSERT_TRUE(ST.second_temperature_derivative.has_value());
 
-    const auto ST_of_T = [&](const double delta_T) { return evaluate(delta_T).value; };
+    // central differences with a step that differs from the one used internally for the second
+    // derivative
+    const auto ST_of_T = [&](const double delta_T) { return evaluate(delta_T, 1).value; };
     MultiplicativeSplitDefgradElastHyperTestUtils::expect_near_central_difference(
         ST.temperature_derivative,
         Core::Utils::evaluate_derivative_central_differences(ST_of_T, delta_temperature, 1.0));
+    const auto dST_dT_of_T = [&](const double delta_T)
+    { return evaluate(delta_T, 1).temperature_derivative; };
+    MultiplicativeSplitDefgradElastHyperTestUtils::expect_near_central_difference(
+        *ST.second_temperature_derivative,
+        Core::Utils::evaluate_derivative_central_differences(dST_dT_of_T, delta_temperature, 1.0));
   }
 
   INSTANTIATE_TEST_SUITE_P(ElasticSummands, ThermalExpansionStressTest,

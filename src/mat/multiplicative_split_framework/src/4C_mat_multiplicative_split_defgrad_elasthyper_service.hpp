@@ -23,10 +23,13 @@
 #include "4C_mat_service.hpp"
 #include "4C_mat_so3_material.hpp"
 #include "4C_utils_exceptions.hpp"
+#include "4C_utils_numerical_evaluation_methods.hpp"
 
 #include <Teuchos_ParameterList.hpp>
 
 #include <cmath>
+#include <limits>
+#include <optional>
 #include <vector>
 
 FOUR_C_NAMESPACE_OPEN
@@ -41,6 +44,8 @@ namespace Mat
     Core::LinAlg::SymmetricTensor<double, 3, 3> value{};
     /// \f$ \partial \mathbf{S}_T / \partial T \f$
     Core::LinAlg::SymmetricTensor<double, 3, 3> temperature_derivative{};
+    /// \f$ \partial^2 \mathbf{S}_T / \partial T^2 \f$, only evaluated if requested
+    std::optional<Core::LinAlg::SymmetricTensor<double, 3, 3>> second_temperature_derivative;
   };
 
   /*!
@@ -68,40 +73,85 @@ namespace Mat
    * without parameters (only the Gauss point and the element ID enter, e.g., for fibers and
    * element-wise parameters).
    *
-   * @param[in] material                       Hyperelastic material
-   * @param[in] thermal_expansion_coefficient  \f$ \alpha_T \f$ (no thermal stress if zero)
-   * @param[in] delta_temperature              \f$ \Delta T \f$, temperature difference to the
-   *                                           reference temperature
-   * @param[in] context                        Evaluation context
-   * @param[in] gp                             Gauss point
-   * @param[in] eleGID                         Element ID
+   * The second derivative
+   * \f[
+   *   \frac{\partial^2 \mathbf{S}_T}{\partial T^2}
+   *   = 2 \alpha_T^2 \frac{\partial \mathbb{C}_\text{he}}{\partial
+   * \mathbf{C}_\text{he}}(\mathbf{C}_T) : \mathbf{I} : \mathbf{I}
+   * \f]
+   * requires the derivative of the elasticity tensor, which the hyperelastic material does not
+   * provide. Hence, it is approximated by central differences of the analytic first derivative. The
+   * step size is chosen relative to the thermal stretch \f$ \lambda_T^2 = 1 + 2 \alpha_T \Delta T
+   * \f$, whose natural scale is one, independent of the units of the temperature.
+   *
+   * @param[in] material                          Hyperelastic material
+   * @param[in] thermal_expansion_coefficient     \f$ \alpha_T \f$ (no thermal stress if zero)
+   * @param[in] delta_temperature                 \f$ \Delta T \f$, temperature difference to the
+   *                                              reference temperature
+   * @param[in] context                           Evaluation context
+   * @param[in] gp                                Gauss point
+   * @param[in] eleGID                            Element ID
+   * @param[in] max_temperature_derivative_order  Highest derivative w.r.t. temperature to
+   *                                              evaluate (1 or 2)
    */
   inline ThermalExpansionStress evaluate_thermal_expansion_stress(Mat::So3Material& material,
       const double thermal_expansion_coefficient, const double delta_temperature,
-      const EvaluationContext<3>& context, const int gp, const int eleGID)
+      const EvaluationContext<3>& context, const int gp, const int eleGID,
+      const int max_temperature_derivative_order = 1)
   {
+    FOUR_C_ASSERT(max_temperature_derivative_order == 1 || max_temperature_derivative_order == 2,
+        "Only the first and second derivative w.r.t. temperature are available.");
+
     ThermalExpansionStress thermal_stress{};
+    if (max_temperature_derivative_order == 2)
+      thermal_stress.second_temperature_derivative = Core::LinAlg::SymmetricTensor<double, 3, 3>{};
     if (thermal_expansion_coefficient == 0.0) return thermal_stress;
 
     const auto& id = Core::LinAlg::TensorGenerators::identity<double, 3, 3>;
     const double alpha = thermal_expansion_coefficient;
 
-    const double thermal_stretch_squared = 1.0 + 2.0 * alpha * delta_temperature;
-    FOUR_C_ASSERT(thermal_stretch_squared > 0.0,
-        "Thermal expansion must result in a positive thermal stretch, got lambda_T^2 = {}.",
-        thermal_stretch_squared);
+    // S_T and dS_T/dT at the given temperature difference
+    const auto evaluate_value_and_temperature_derivative = [&](const double temperature_difference)
+    {
+      const double thermal_stretch_squared = 1.0 + 2.0 * alpha * temperature_difference;
+      FOUR_C_ASSERT(thermal_stretch_squared > 0.0,
+          "Thermal expansion must result in a positive thermal stretch, got lambda_T^2 = {}.",
+          thermal_stretch_squared);
 
-    // thermal Green-Lagrange strain E_T and deformation gradient F_T
-    const Core::LinAlg::SymmetricTensor<double, 3, 3> ET = alpha * delta_temperature * id;
-    const Core::LinAlg::Tensor<double, 3, 3> FT =
-        std::sqrt(thermal_stretch_squared) * Core::LinAlg::get_full(id);
+      // thermal Green-Lagrange strain E_T and deformation gradient F_T
+      const Core::LinAlg::SymmetricTensor<double, 3, 3> ET = alpha * temperature_difference * id;
+      const Core::LinAlg::Tensor<double, 3, 3> FT =
+          std::sqrt(thermal_stretch_squared) * Core::LinAlg::get_full(id);
 
-    // S_T and the hyperelastic stiffness at C_T
-    Core::LinAlg::SymmetricTensor<double, 3, 3, 3, 3> cmat_T{};
-    material.evaluate(&FT, ET, {}, context, thermal_stress.value, cmat_T, gp, eleGID);
+      // S_T and the hyperelastic stiffness at C_T
+      ThermalExpansionStress result{};
+      Core::LinAlg::SymmetricTensor<double, 3, 3, 3, 3> cmat_T{};
+      material.evaluate(&FT, ET, {}, context, result.value, cmat_T, gp, eleGID);
 
-    // dS_T/dT = alpha_T cmat_he(C_T) : I
-    thermal_stress.temperature_derivative = alpha * Core::LinAlg::ddot(cmat_T, id);
+      // dS_T/dT = alpha_T cmat_he(C_T) : I
+      result.temperature_derivative = alpha * Core::LinAlg::ddot(cmat_T, id);
+      return result;
+    };
+
+    const ThermalExpansionStress at_temperature =
+        evaluate_value_and_temperature_derivative(delta_temperature);
+    thermal_stress.value = at_temperature.value;
+    thermal_stress.temperature_derivative = at_temperature.temperature_derivative;
+
+    if (max_temperature_derivative_order == 2)
+    {
+      const double thermal_stretch_squared = 1.0 + 2.0 * alpha * delta_temperature;
+      const double step = std::cbrt(std::numeric_limits<double>::epsilon()) *
+                          thermal_stretch_squared / (2.0 * std::abs(alpha));
+      const auto temperature_derivative = [&](const double temperature_difference)
+      {
+        return evaluate_value_and_temperature_derivative(temperature_difference)
+            .temperature_derivative;
+      };
+      *thermal_stress.second_temperature_derivative =
+          Core::Utils::evaluate_derivative_central_differences(
+              temperature_derivative, delta_temperature, step);
+    }
     return thermal_stress;
   }
 
