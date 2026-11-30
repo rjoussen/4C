@@ -375,12 +375,6 @@ namespace Mat
       {
         return timint_type_;
       }
-      //! get the type of material linearization used
-      [[nodiscard]] InelasticDefgradTransvIsotropElastViscoplastUtils::LinearizationType
-      linearization_type() const
-      {
-        return linearization_type_;
-      }
       //! get computation method for the matrix exponential
       [[nodiscard]] Core::LinAlg::MatrixExpCalcMethod mat_exp_calc_method() const
       {
@@ -451,9 +445,6 @@ namespace Mat
       //! computation method for the time integration of the
       //! history variables (standard | logarithmic)
       const InelasticDefgradTransvIsotropElastViscoplastUtils::TimIntType timint_type_;
-
-      //! linearization method (analytic | perturbation based)
-      InelasticDefgradTransvIsotropElastViscoplastUtils::LinearizationType linearization_type_;
 
       //! use local substepping to integrate the viscoplastic evolution equations
       const bool use_local_substepping_;
@@ -1677,9 +1668,6 @@ namespace Mat
     //! utilities for evaluating the matrix exponential and logarithm
     InelasticDefgradTransvIsotropElastViscoplastUtils::MatrixExpLogUtils matrix_exp_log_utils_;
 
-    //! boolean to control whether the history variables should be updated during evaluation
-    bool update_hist_var_ = true;
-
     //! tracker for time step settings and time instants
     InelasticDefgradTransvIsotropElastViscoplastUtils::TimeStepTracker time_step_tracker_;
 
@@ -1989,53 +1977,6 @@ namespace Mat
         const InelasticDefgradTransvIsotropElastViscoplastUtils::ErrorType& err_status,
         const InelasticDefgradTransvIsotropElastViscoplastUtils::LocalIntegrationInput&
             local_integration_input);
-
-    /*!
-     * @brief Evaluate the additional cmat stiffness tensor using a perturbation-based approach, if
-     * the analytical evaluation fails
-     *
-     * @note For further information on the procedure, refer to:
-     *       -# Master's Thesis : Dragos-Corneliu Ana, Continuum Modeling and Calibration of
-     * Viscoplasticity in the Context of the Lithium Anode in Solid State Batteries, Supervisor:
-     * Christoph Schmidt, 2024
-     *
-     * @param[in] FredM reduced deformation gradient \f$ \boldsymbol{F}_{\text{red}} =
-     * \boldsymbol{F} \boldsymbol{F_{\text{in,other}}^{-1}} \f$ accounting for all the already
-     * computed inelastic defgrad factors
-     * @param[in] temperature absolute temperature
-     * @param[out] cmatadd Additional elasticity stiffness
-     * @param[in] dSdiFinj Derivative of 2nd Piola Kirchhoff stresses w.r.t. the inverse inelastic
-     *                     deformation gradient of current inelastic contribution
-     *
-     */
-    void evaluate_additional_cmat_perturb_based(const Core::LinAlg::Matrix<3, 3>& FredM,
-        const double temperature, Core::LinAlg::Matrix<6, 6>& cmatadd,
-        const Core::LinAlg::Matrix<6, 9>& dSdiFinj);
-
-    /*!
-     * @brief Evaluate the off-diagonal stiffness contribution using a temperature perturbation.
-     *
-     * @param[in] FredM reduced deformation gradient
-     * @param[in] temperature absolute temperature
-     * @param[in,out] dstressdT contains already the partial derivative of the second
-     * Piola-Kirchhoff stresses w.r.t. temperature. This method adds the contribution of the history
-     * variable derivatives to this matrix.
-     * @param[in] dSdiFinj derivative of 2nd Piola Kirchhoff stresses w.r.t. the inverse inelastic
-     *                     deformation gradient of current inelastic contribution
-     */
-    void evaluate_od_stiff_mat_perturb_based(const Core::LinAlg::Matrix<3, 3>& FredM,
-        const double temperature, Core::LinAlg::Matrix<6, 1>& dstressdT,
-        const Core::LinAlg::Matrix<6, 9>& dSdiFinj);
-
-    /*!
-     * @brief Evaluate derivatives of the internal dissipation by perturbing the reduced
-     * deformation gradient and the temperature.
-     *
-     * @param[in] FredM reduced deformation gradient
-     * @param[in] temperature absolute temperature
-     */
-    InternalDissipation evaluate_internal_dissipation_perturb_based(
-        const Core::LinAlg::Matrix<3, 3>& FredM, const double temperature);
 
     /*!
      * @brief Gets extensive error / warning message to be displayed, which is useful for debugging

@@ -685,8 +685,6 @@ Mat::PAR::InelasticDefgradTransvIsotropElastViscoplast::
       mat_behavior_(matdata.parameters.get<ViscoplastUtils::MatBehavior>("MAT_BEHAVIOR")),
       timint_type_(
           matdata.parameters.get<ViscoplastUtils::TimIntType>("TIME_INTEGRATION_HIST_VARS")),
-      linearization_type_(
-          matdata.parameters.get<ViscoplastUtils::LinearizationType>("LINEARIZATION")),
       use_local_substepping_(
           matdata.parameters.group("LOCAL_SUBSTEPPING").get<bool>("USE_SUBSTEPPING")),
       max_local_substepping_halve_num_(static_cast<unsigned int>(
@@ -2055,7 +2053,7 @@ Mat::InelasticDefgradTransvIsotropElastViscoplast::evaluate_state_quantities(
   // calculate equivalent plastic strain rate using the viscoplastic law
   state_quantities.curr_equiv_plastic_strain_rate =
       viscoplastic_laws_at_gp_[gp_]->evaluate_plastic_strain_rate(
-          state_quantities.curr_equiv_stress, plastic_strain, step, err_status, update_hist_var_);
+          state_quantities.curr_equiv_stress, plastic_strain, step, err_status);
 
   if (eval_type == ViscoplastUtils::StateQuantityEvalType::plastic_strain_rate_only)
   {
@@ -2700,19 +2698,9 @@ void Mat::InelasticDefgradTransvIsotropElastViscoplast::evaluate_additional_cmat
     const Core::LinAlg::Matrix<3, 3>& iFinjM, const Core::LinAlg::Matrix<6, 1>& iCV,
     const Core::LinAlg::Matrix<6, 9>& dSdiFinj, Core::LinAlg::Matrix<6, 6>& cmatadd)
 {
-  const ReducedKinematics reduced_kinematics = evaluate_reduced_kinematics(*defgrad, iFin_other);
   const double temperature = time_step_quantities_.current_temperature[gp_];
   // calculate linearization term only if we have plastic flow
   if (!is_plastic_gp_[gp_]) return;
-
-
-  if (parameter()->linearization_type() == ViscoplastUtils::LinearizationType::perturbation_based)
-  {
-    // compute additional stiffness contribution using perturbation-based approach
-    evaluate_additional_cmat_perturb_based(
-        reduced_kinematics.defgrad, temperature, cmatadd, dSdiFinj);
-    return;
-  }
 
   auto local_integration_input = ViscoplastUtils::LocalIntegrationInput{{.defgrad = *defgrad,
       .temperature = temperature,
@@ -2870,16 +2858,7 @@ void Mat::InelasticDefgradTransvIsotropElastViscoplast::evaluate_od_stiff_mat(
     const Core::LinAlg::Matrix<3, 3>& iFinjM, const Core::LinAlg::Matrix<6, 9>& dSdiFinj,
     Core::LinAlg::Matrix<6, 1>& dstressdT)
 {
-  const ReducedKinematics reduced_kinematics = evaluate_reduced_kinematics(*defgrad, iFin_other);
   const double temperature = time_step_quantities_.current_temperature[gp_];
-
-  if (parameter()->linearization_type() == ViscoplastUtils::LinearizationType::perturbation_based)
-  {
-    // compute additional stiffness contribution using perturbation-based approach
-    evaluate_od_stiff_mat_perturb_based(
-        reduced_kinematics.defgrad, temperature, dstressdT, dSdiFinj);
-    return;
-  }
 
   auto local_integration_input = ViscoplastUtils::LocalIntegrationInput{{.defgrad = *defgrad,
       .temperature = temperature,
@@ -2925,11 +2904,6 @@ Mat::InelasticDefgradTransvIsotropElastViscoplast::evaluate_internal_dissipation
   // set the new temperature and pre-evaluate
   params_.set<double>("temperature", temperature);
   pre_evaluate(params_, context, gp, eleGID);
-
-  if (parameter()->linearization_type() == ViscoplastUtils::LinearizationType::perturbation_based)
-  {
-    return evaluate_internal_dissipation_perturb_based(reduced_kinematics.defgrad, temperature);
-  }
 
   // Note: In monolithic tsi, the thermo-predictor comes in with the last state,
   // so it would be possible to store the computed dissipation of the last step and
@@ -3115,7 +3089,6 @@ Mat::InelasticDefgradTransvIsotropElastViscoplast::evaluate_history_variables_wr
   if (std::abs(state_quantities_.curr_equiv_plastic_strain_rate * time_step_tracker_.dt) >
       ViscoplastUtils::zero_plastic_strain_increment)
   {
-    // ----- perturbation-based linearization ----- //
     if (err_status != ViscoplastUtils::ErrorType::no_errors) return {};
 
     // calculate Jacobian
@@ -3256,14 +3229,11 @@ Mat::InelasticDefgradTransvIsotropElastViscoplast::constitutive_update(
   }
 
   // update history variables of material
-  if (update_hist_var_)
-  {
-    time_step_quantities_.current_plastic_defgrad_inverse[gp_] = result.inv_plastic_defgrad;
-    time_step_quantities_.current_plastic_strain[gp_] = result.plastic_strain;
-    time_step_quantities_.current_equiv_stress[gp_] = state_quantities_.curr_equiv_stress;
-    time_step_quantities_.current_rightCG[gp_] = local_integration_input.right_cg;
-    time_step_quantities_.current_defgrad[gp_] = local_integration_input.defgrad;
-  }
+  time_step_quantities_.current_plastic_defgrad_inverse[gp_] = result.inv_plastic_defgrad;
+  time_step_quantities_.current_plastic_strain[gp_] = result.plastic_strain;
+  time_step_quantities_.current_equiv_stress[gp_] = state_quantities_.curr_equiv_stress;
+  time_step_quantities_.current_rightCG[gp_] = local_integration_input.right_cg;
+  time_step_quantities_.current_defgrad[gp_] = local_integration_input.defgrad;
 
   return result;
 }
@@ -4258,258 +4228,6 @@ Mat::InelasticDefgradTransvIsotropElastViscoplast::halve_and_prepare_new_substep
   // reset the predictor to the last converged state
   return wrap_unknowns(time_step_quantities_.last_substep_plastic_defgrad_inverse[gp_],
       time_step_quantities_.last_substep_plastic_strain[gp_]);
-}
-
-void Mat::InelasticDefgradTransvIsotropElastViscoplast::evaluate_additional_cmat_perturb_based(
-    const Core::LinAlg::Matrix<3, 3>& FredM, const double temperature,
-    Core::LinAlg::Matrix<6, 6>& cmatadd, const Core::LinAlg::Matrix<6, 9>& dSdiFinj)
-{
-  // ----- FD-based linearization ----- //
-  // approximation using perturbations of the right Cauchy-Green deformation tensor,
-  // inspired by the procedure described in Miehe et al. (1995)
-
-  // auxiliaries
-  Core::LinAlg::Matrix<3, 3> temp3x3(Core::LinAlg::Initialization::zero);
-
-  // set update boolean to false
-  update_hist_var_ = false;  // no update of the current_ values during the upcoming evaluation
-  // of perturbed states
-  const auto unperturbed_state_quantities = state_quantities_;
-  const auto unperturbed_time_step_quantities = time_step_quantities_;
-
-  // inverse of the reduced deformation gradient
-  Core::LinAlg::Matrix<3, 3> iFredM(Core::LinAlg::Initialization::zero);
-  iFredM.invert(FredM);
-
-  // Voigt representation of the inverse inelastic defgrad
-  Core::LinAlg::Matrix<9, 1> iFinV(Core::LinAlg::Initialization::zero);
-  Core::LinAlg::Voigt::matrix_3x3_to_9x1(
-      time_step_quantities_.current_plastic_defgrad_inverse[gp_], iFinV);
-
-  // derivative of inverse inelastic deformation gradient w.r.t. right Cauchy-Green
-  // deformation tensor, to be evaluated in the FD-based procedure
-  Core::LinAlg::Matrix<9, 6> diFindC_FD(Core::LinAlg::Initialization::zero);
-
-  // declare perturbed variables
-  Core::LinAlg::Matrix<3, 3> perturbed_FM(Core::LinAlg::Initialization::zero);
-  Core::LinAlg::Matrix<3, 3> perturbed_CM(Core::LinAlg::Initialization::zero);
-  Core::LinAlg::Matrix<3, 3> perturbed_iFinM(Core::LinAlg::Initialization::zero);
-
-  // define the delta perturbed deformation gradients
-  std::vector<Core::LinAlg::Matrix<3, 3>> delta_perturbed_defgrads(6);
-  const double pert_fact = 1.0e-5;  // perturbation factor \f$ \epsilon \f$
-  const std::vector<std::tuple<int, int>> indices_array = {
-      {0, 0}, {1, 1}, {2, 2}, {0, 1}, {1, 2}, {0, 2}};
-
-  // vary deformation gradient (and therefore the right Cauchy-Green tensor), calculate
-  // resulting inverse inelastic defgrad, and compute the contribution to the required
-  // derivative
-  for (int i = 0; i < static_cast<int>(indices_array.size()); i++)
-  {
-    // set perturbation of the form
-    // \f$ \Delta F_{pert(CD)} = \epsilon/2 F^{-T} (E_{C} \otimes  E_{D} + E_{D} \otimes
-    // E_{C} ) \f$
-    temp3x3.clear();
-    temp3x3(std::get<0>(indices_array[i]), std::get<1>(indices_array[i])) += pert_fact / 2.0;
-    temp3x3(std::get<1>(indices_array[i]), std::get<0>(indices_array[i])) += pert_fact / 2.0;
-    delta_perturbed_defgrads[i].multiply_tn(1.0, iFredM, temp3x3, 0.0);
-
-    for (const double delta_sign : {1.0, -1.0})
-    {
-      // get perturbed defgrad
-      perturbed_FM.update(1.0, FredM, delta_sign, delta_perturbed_defgrads[i], 0.0);
-
-      // calculate perturbed right CG tensor
-      perturbed_CM.multiply_tn(1.0, perturbed_FM, perturbed_FM, 0.0);
-
-      // get corresponding inverse inelastic defgrad
-      perturbed_iFinM = constitutive_update(perturbed_FM, temperature).inv_plastic_defgrad;
-      Core::LinAlg::Matrix<9, 1> perturbed_iFinV(Core::LinAlg::Initialization::zero);
-      Core::LinAlg::Voigt::matrix_3x3_to_9x1(perturbed_iFinM, perturbed_iFinV);
-
-      // update components of the required derivative
-      for (int j = 0; j < 9; ++j)
-      {
-        diFindC_FD(j, i) += delta_sign / (4.0 * pert_fact) * (perturbed_iFinV(j, 0) - iFinV(j, 0));
-      }
-    }
-  }
-
-  // compute additional term to stiffness matrix additional_cmat
-  cmatadd.multiply_nn(2.0, dSdiFinj, diFindC_FD, 1.0);
-
-  // restore the state quantities to the unperturbed state
-  state_quantities_ = unperturbed_state_quantities;
-  time_step_quantities_ = unperturbed_time_step_quantities;
-  // reset boolean for the history update
-  update_hist_var_ = true;
-}
-
-void Mat::InelasticDefgradTransvIsotropElastViscoplast::evaluate_od_stiff_mat_perturb_based(
-    const Core::LinAlg::Matrix<3, 3>& FredM, const double temperature,
-    Core::LinAlg::Matrix<6, 1>& dstressdT, const Core::LinAlg::Matrix<6, 9>& dSdiFinj)
-{
-  update_hist_var_ = false;
-  const auto unperturbed_state_quantities = state_quantities_;
-  const auto unperturbed_time_step_quantities = time_step_quantities_;
-
-  const double perturbation_factor = 1.0e-7;
-  const double delta_T_perturbation = std::max(perturbation_factor * temperature,
-      perturbation_factor);  // ensure a minimum perturbation size for small temperatures
-
-  const std::array<double, 2> perturbed_temperatures = {temperature + delta_T_perturbation,
-      std::max(
-          0.0, temperature - delta_T_perturbation)};  // ensure non-negative absolute temperature
-
-  std::array<double, 2> delta_signs = {1.0, -1.0};
-  const double delta_T_perturbation_used = perturbed_temperatures[0] - perturbed_temperatures[1];
-
-
-  Core::LinAlg::Matrix<9, 1> diFindT_FD(Core::LinAlg::Initialization::zero);
-
-  for (int index : {0, 1})
-  {
-    const double perturbed_temperature = perturbed_temperatures[index];
-
-    // set the perturbed temperature in the viscoplastic law.
-    params_.set<double>("temperature", perturbed_temperature);
-    viscoplastic_laws_at_gp_[gp_]->pre_evaluate(params_);
-
-    // run return-mapping with the perturbed temperature
-    const HistoryVariables perturbed_history_variables =
-        constitutive_update(FredM, perturbed_temperature);
-
-    Core::LinAlg::Matrix<9, 1> perturbed_iFinV(Core::LinAlg::Initialization::zero);
-    Core::LinAlg::Voigt::matrix_3x3_to_9x1(
-        perturbed_history_variables.inv_plastic_defgrad, perturbed_iFinV);
-
-    diFindT_FD.update(delta_signs[index] / delta_T_perturbation_used, perturbed_iFinV, 1.0);
-  }
-
-  // update dstressdT by the contribution of the variation of the inverse inelastic defgrad with
-  // respect to temperature
-  dstressdT.multiply_nn(1.0, dSdiFinj, diFindT_FD, 1.0);
-
-  // reset everything to the unperturbed state
-  time_step_quantities_ = unperturbed_time_step_quantities;
-  params_.set<double>("temperature", temperature);
-  viscoplastic_laws_at_gp_[gp_]->pre_evaluate(params_);
-  state_quantities_ = unperturbed_state_quantities;
-  update_hist_var_ = true;
-}
-
-Mat::InternalDissipation
-Mat::InelasticDefgradTransvIsotropElastViscoplast::evaluate_internal_dissipation_perturb_based(
-    const Core::LinAlg::Matrix<3, 3>& FredM, const double temperature)
-{
-  Core::LinAlg::Matrix<3, 3> CredM{Core::LinAlg::Initialization::zero};
-  CredM.multiply_tn(1.0, FredM, FredM, 0.0);
-
-  Mat::InternalDissipation D_int{};
-
-  const auto evaluate_taylor_quinney = [this](const ViscoplastUtils::StateQuantities& state)
-  {
-    return parameter()->taylor_quinney_coefficient() * state.curr_equiv_plastic_strain_rate *
-           state.curr_equiv_stress;
-  };
-
-  // Evaluate the incoming state
-  params_.set<double>("temperature", temperature);
-  viscoplastic_laws_at_gp_[gp_]->pre_evaluate(params_);
-  constitutive_update(FredM, temperature);
-
-  update_hist_var_ = false;  // no update of the current values during perturbed evaluations
-  const auto unperturbed_state_quantities = state_quantities_;
-  const auto unperturbed_time_step_quantities = time_step_quantities_;
-
-  D_int.value = evaluate_taylor_quinney(unperturbed_state_quantities);
-
-  if (std::abs(unperturbed_state_quantities.curr_equiv_plastic_strain_rate *
-               time_step_tracker_.dt) <= ViscoplastUtils::zero_plastic_strain_increment)
-  {
-    // no dissipation if plastic strain rate is 0.
-    update_hist_var_ = true;
-    return D_int;
-  }
-
-  // Finite-difference linearization w.r.t. the right Cauchy-Green tensor.
-  {
-    Core::LinAlg::Matrix<6, 1> derivative_wrt_green_lagrange_strain(
-        Core::LinAlg::Initialization::zero);
-
-    Core::LinAlg::Matrix<3, 3> iFredM(Core::LinAlg::Initialization::zero);
-    iFredM.invert(FredM);
-
-    Core::LinAlg::Matrix<3, 3> temp3x3(Core::LinAlg::Initialization::zero);
-
-    Core::LinAlg::Matrix<3, 3> perturbed_FM(Core::LinAlg::Initialization::zero);
-    Core::LinAlg::Matrix<3, 3> perturbed_CM(Core::LinAlg::Initialization::zero);
-
-    std::vector<Core::LinAlg::Matrix<3, 3>> delta_perturbed_defgrads(6);
-    const double pert_fact = 1.0e-5;  // perturbation factor \f$ \epsilon \f$
-    const std::vector<std::tuple<int, int>> indices_array = {
-        {0, 0}, {1, 1}, {2, 2}, {0, 1}, {1, 2}, {0, 2}};
-
-    for (int i = 0; i < static_cast<int>(indices_array.size()); i++)
-    {
-      // set perturbation of the form
-      // \f$ \Delta F_{pert(CD)} = \epsilon/2 F^{-T} (E_{C} \otimes  E_{D} + E_{D} \otimes
-      // E_{C} ) \f$
-      temp3x3.clear();
-      temp3x3(std::get<0>(indices_array[i]), std::get<1>(indices_array[i])) += pert_fact / 2.0;
-      temp3x3(std::get<1>(indices_array[i]), std::get<0>(indices_array[i])) += pert_fact / 2.0;
-      delta_perturbed_defgrads[i].multiply_tn(1.0, iFredM, temp3x3, 0.0);
-
-      for (const double delta_sign : {1.0, -1.0})
-      {
-        perturbed_FM.update(1.0, FredM, delta_sign, delta_perturbed_defgrads[i], 0.0);
-        perturbed_CM.multiply_tn(1.0, perturbed_FM, perturbed_FM, 0.0);
-
-        // run return-mapping with the perturbed deformation gradient. This populates the
-        // state_quantities_
-        constitutive_update(perturbed_FM, temperature);
-
-        derivative_wrt_green_lagrange_strain(i) +=
-            delta_sign / (2.0 * pert_fact) * evaluate_taylor_quinney(state_quantities_);
-      }
-    }
-
-    Core::LinAlg::make_stress_like_voigt_view(D_int.derivative_wrt_strain)
-        .update(1.0, derivative_wrt_green_lagrange_strain);
-  }
-
-  // Finite-difference linearization w.r.t. temperature.
-  {
-    const double pert_fact = 1.0e-7;
-    double delta_T_perturbation = std::max(pert_fact * std::abs(temperature),
-        pert_fact);  // avoid 0 perturbation
-
-    for (double delta_sign : {1.0, -1.0})
-    {
-      double perturbed_temperature = temperature + delta_T_perturbation * delta_sign;
-
-      // The viscoplastic law caches temperature-dependent data during pre-evaluation.
-      params_.set<double>("temperature", perturbed_temperature);
-      viscoplastic_laws_at_gp_[gp_]->pre_evaluate(params_);
-
-      // run return-mapping with the perturbed temperature. This populates the state_quantities_
-      constitutive_update(FredM, perturbed_temperature);
-
-      D_int.derivative_wrt_temperature +=
-          delta_sign / (2 * delta_T_perturbation) * evaluate_taylor_quinney(state_quantities_);
-    }
-  }
-
-  // reset everything to the unperturbed state
-  time_step_quantities_ = unperturbed_time_step_quantities;
-  state_quantities_ = unperturbed_state_quantities;
-
-  // reset the temperature in the viscoplastic law
-  params_.set<double>("temperature", temperature);
-  viscoplastic_laws_at_gp_[gp_]->pre_evaluate(params_);
-  update_hist_var_ = true;
-
-  return D_int;
 }
 
 /*--------------------------------------------------------------------*

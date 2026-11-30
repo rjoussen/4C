@@ -86,8 +86,6 @@ namespace
             {.use_adaptive_estimate_interpolation =
                     false});  // no usage of AEI by default, must be explicitly enabled and
                               // configured in the subsequent tests
-    ViscoplastUtils::LinearizationType linearization_type =
-        ViscoplastUtils::LinearizationType::analytic;
     std::optional<double> yield_cond_a = 1.0;
     std::optional<double> yield_cond_b = 2.0;
     std::optional<double> yield_cond_f = 2.5;
@@ -120,47 +118,6 @@ namespace
     return next_structural_tensor_strategy_id++;
   }
 
-  static void expect_near_relative(
-      const double actual, const double expected, const double rel_tol, const double abs_floor)
-  {
-    const double scale = std::max(std::abs(actual), std::abs(expected));
-    EXPECT_LE(std::abs(actual - expected), abs_floor + rel_tol * scale)
-        << "actual: " << actual << ", expected: " << expected;
-  }
-
-  static void expect_near_relative(const Core::LinAlg::SymmetricTensor<double, 3, 3>& actual,
-      const Core::LinAlg::SymmetricTensor<double, 3, 3>& expected, const double rel_tol,
-      const double abs_floor)
-  {
-    for (int i = 0; i < 3; ++i)
-    {
-      for (int j = i; j < 3; ++j)
-      {
-        const double scale = std::max(std::abs(actual(i, j)), std::abs(expected(i, j)));
-        EXPECT_LE(std::abs(actual(i, j) - expected(i, j)), abs_floor + rel_tol * scale)
-            << "entry (" << i << "," << j << "), actual: " << actual(i, j)
-            << ", expected: " << expected(i, j);
-      }
-    }
-  }
-
-  template <unsigned int rows, unsigned int cols>
-  static void expect_near_relative(const Core::LinAlg::Matrix<rows, cols>& actual,
-      const Core::LinAlg::Matrix<rows, cols>& expected, const double rel_tol,
-      const double abs_floor)
-  {
-    for (unsigned int row = 0; row < rows; ++row)
-    {
-      for (unsigned int col = 0; col < cols; ++col)
-      {
-        const double scale = std::max(std::abs(actual(row, col)), std::abs(expected(row, col)));
-        EXPECT_LE(std::abs(actual(row, col) - expected(row, col)), abs_floor + rel_tol * scale)
-            << "entry (" << row << "," << col << "), actual: " << actual(row, col)
-            << ", expected: " << expected(row, col);
-      }
-    }
-  }
-
   ViscoplasticTestMaterial set_up_viscoplastic_material(const ViscoplasticMaterialSetup& setup = {})
   {
     Global::Problem& problem = (*Global::Problem::instance(problem_id));
@@ -170,7 +127,6 @@ namespace
     Core::IO::InputParameterContainer material_data;
     material_data.add("FIBER_READER_ID", 5);
     material_data.add("TAYLOR_QUINNEY_COEFFICIENT", setup.taylor_quinney_coefficient);
-    material_data.add("LINEARIZATION", setup.linearization_type);
     material_data.add("MATRIX_EXP_CALC_METHOD", Core::LinAlg::MatrixExpCalcMethod::automatic);
     material_data.add(
         "MATRIX_EXP_DERIV_CALC_METHOD", Core::LinAlg::GenMatrixExpFirstDerivCalcMethod::automatic);
@@ -276,80 +232,6 @@ namespace
     fibers.element_fibers.emplace_back(Core::LinAlg::Tensor<double, 3>{{0.0, 0.0, 1.0}});
     viscoplastic_material->setup(setup.numgp, fibers, {});
     return {.material = viscoplastic_material, .params = material_params};
-  }
-
-  struct ThermoViscoplastLinearizationComparison
-  {
-    ViscoplasticTestMaterial analytic_material;
-    ViscoplasticTestMaterial fd_material;
-    double temperature = 313.0;
-    double total_time = 1.0e-6;
-    double time_step_size = 1.0e-6;
-    Mat::EvaluationContext<3> context{.total_time = &total_time,
-        .time_step_size = &time_step_size,
-        .xi = {},
-        .ref_coords = nullptr};
-    Core::LinAlg::Matrix<3, 3> FM{Core::LinAlg::Initialization::zero};
-    Core::LinAlg::Matrix<3, 3> iFin_analytic{Core::LinAlg::Initialization::zero};
-    Core::LinAlg::Matrix<3, 3> iFin_fd{Core::LinAlg::Initialization::zero};
-    Core::LinAlg::Matrix<6, 1> iCV{Core::LinAlg::Initialization::zero};
-  };
-
-  ThermoViscoplastLinearizationComparison set_up_thermo_viscoplast_linearization_comparison()
-  {
-    const ReformulatedJohnsonCookParameters viscoplastic_law_params{
-        .strain_rate_prefac = 1.0,
-        .strain_rate_exp_fac = 0.014,
-        .init_yield_strength = 792.0,
-        .isotrop_harden_prefac = 510.0,
-        .isotrop_harden_exp = 0.26,
-        .ref_temperature = 293.0,
-        .melt_temperature = 1793.0,
-        .temperature_sens = 1.03,
-    };
-    const ViscoplastUtils::LocalNewtonParams local_newton_params{
-        .res_tol = 1.0e-14,
-        .incr_tol = 1.0e-14,
-        .conv_check = ViscoplastUtils::LocalNewtonConvCheck::residual_and_increment_ratio,
-        .diver_cont = ViscoplastUtils::LocalNewtonDiverCont::stop_and_request_step_reduction,
-        .max_iter = 100,
-        .max_exceedance_fact_res_tol = 1.0e1,
-        .max_exceedance_fact_incr_tol = 1.0e1,
-    };
-
-    ThermoViscoplastLinearizationComparison comparison{
-        .analytic_material =
-            set_up_viscoplastic_material({.local_newton_params = local_newton_params,
-                .linearization_type = ViscoplastUtils::LinearizationType::analytic,
-                .taylor_quinney_coefficient = 0.85,
-                .viscoplastic_law_params = viscoplastic_law_params}),
-        .fd_material = set_up_viscoplastic_material({.local_newton_params = local_newton_params,
-            .linearization_type = ViscoplastUtils::LinearizationType::perturbation_based,
-            .taylor_quinney_coefficient = 0.85,
-            .viscoplastic_law_params = viscoplastic_law_params})};
-
-    Teuchos::ParameterList param_list;
-    param_list.set<double>("temperature", comparison.temperature);
-    comparison.analytic_material.material->pre_evaluate(param_list, comparison.context, 0, 0);
-    comparison.fd_material.material->pre_evaluate(param_list, comparison.context, 0, 0);
-
-    comparison.FM(0, 0) = 1.55;
-    comparison.FM(1, 1) = 1.0;
-    comparison.FM(2, 2) = 1.0;
-    comparison.FM(0, 1) = 0.15;
-
-    comparison.analytic_material.material->evaluate_inverse_inelastic_def_grad(
-        &comparison.FM, Core::LinAlg::identity_matrix<3>(), comparison.iFin_analytic);
-    comparison.fd_material.material->evaluate_inverse_inelastic_def_grad(
-        &comparison.FM, Core::LinAlg::identity_matrix<3>(), comparison.iFin_fd);
-
-    Core::LinAlg::Matrix<3, 3> CM(Core::LinAlg::Initialization::zero);
-    Core::LinAlg::Matrix<3, 3> iCM(Core::LinAlg::Initialization::zero);
-    CM.multiply_tn(1.0, comparison.FM, comparison.FM, 0.0);
-    iCM.invert(CM);
-    Core::LinAlg::Voigt::Stresses::matrix_to_vector(iCM, comparison.iCV);
-
-    return comparison;
   }
 
   /// Run @p evaluation with enabled material step-reduction requests and expect it to request a
@@ -3099,69 +2981,6 @@ namespace
     FOUR_C_EXPECT_NEAR(computed_state_quantity_derivatives.curr_dMtheta_dev_sym_diFin,
         dM_theta_dev_diFp_Voigt_ref_, 1e-6);
     FOUR_C_EXPECT_NEAR(computed_state_quantity_derivatives.curr_dlpdT, dlp_dT_Voigt_ref_, 1e-6);
-  }
-
-  TEST_F(InelasticDefgradFactorsTest, ThermoViscoplastAdditionalCmatLinearizationMatchesFD)
-  {
-    auto comparison = set_up_thermo_viscoplast_linearization_comparison();
-    FOUR_C_EXPECT_NEAR(comparison.iFin_analytic, comparison.iFin_fd, 1.0e-10);
-
-    Core::LinAlg::Matrix<6, 6> cmatadd_analytic(Core::LinAlg::Initialization::zero);
-    Core::LinAlg::Matrix<6, 6> cmatadd_fd(Core::LinAlg::Initialization::zero);
-    comparison.analytic_material.material->evaluate_additional_cmat(&comparison.FM,
-        Core::LinAlg::identity_matrix<3>(), comparison.iFin_analytic, comparison.iCV, dSdiFin_,
-        cmatadd_analytic);
-    comparison.fd_material.material->evaluate_additional_cmat(&comparison.FM,
-        Core::LinAlg::identity_matrix<3>(), comparison.iFin_fd, comparison.iCV, dSdiFin_,
-        cmatadd_fd);
-
-    ASSERT_GT(cmatadd_analytic.norm2(), 0.0);
-    expect_near_relative(cmatadd_analytic, cmatadd_fd, 1.0e-6, 1.0e-9);
-  }
-
-  TEST_F(InelasticDefgradFactorsTest, ThermoViscoplastODStiffMatLinearizationMatchesFD)
-  {
-    auto comparison = set_up_thermo_viscoplast_linearization_comparison();
-    FOUR_C_EXPECT_NEAR(comparison.iFin_analytic, comparison.iFin_fd, 1.0e-10);
-
-    Core::LinAlg::Matrix<6, 1> dstressdT_analytic(Core::LinAlg::Initialization::zero);
-    Core::LinAlg::Matrix<6, 1> dstressdT_fd(Core::LinAlg::Initialization::zero);
-    comparison.analytic_material.material->evaluate_od_stiff_mat(&comparison.FM,
-        Core::LinAlg::identity_matrix<3>(), comparison.iFin_analytic, dSdiFin_, dstressdT_analytic);
-    comparison.fd_material.material->evaluate_od_stiff_mat(&comparison.FM,
-        Core::LinAlg::identity_matrix<3>(), comparison.iFin_fd, dSdiFin_, dstressdT_fd);
-
-    ASSERT_GT(dstressdT_analytic.norm2(), 0.0);
-    expect_near_relative(dstressdT_analytic, dstressdT_fd, 1.0e-6, 1.0e-9);
-  }
-
-  TEST_F(InelasticDefgradFactorsTest, ThermoViscoplastTaylorQuinneyHeatSourceLinearizationMatchesFD)
-  {
-    auto comparison = set_up_thermo_viscoplast_linearization_comparison();
-    FOUR_C_EXPECT_NEAR(comparison.iFin_analytic, comparison.iFin_fd, 1.0e-10);
-
-    const Mat::InternalDissipation tq_heat_analytic =
-        comparison.analytic_material.material->evaluate_internal_dissipation(comparison.context, 0,
-            0, make_tensor_view(comparison.FM),
-            get_full(Core::LinAlg::TensorGenerators::identity<double, 3, 3>),
-            comparison.temperature);
-    const Mat::InternalDissipation tq_heat_fd =
-        comparison.fd_material.material->evaluate_internal_dissipation(comparison.context, 0, 0,
-            make_tensor_view(comparison.FM),
-            get_full(Core::LinAlg::TensorGenerators::identity<double, 3, 3>),
-            comparison.temperature);
-
-    ASSERT_GT(std::abs(tq_heat_analytic.value), 0.0);
-    ASSERT_GT(Core::LinAlg::ddot(
-                  tq_heat_analytic.derivative_wrt_strain, tq_heat_analytic.derivative_wrt_strain),
-        0.0);
-    ASSERT_GT(std::abs(tq_heat_analytic.derivative_wrt_temperature), 0.0);
-
-    ASSERT_DOUBLE_EQ(tq_heat_analytic.value, tq_heat_fd.value);
-    expect_near_relative(
-        tq_heat_analytic.derivative_wrt_strain, tq_heat_fd.derivative_wrt_strain, 1.0e-7, 1.0e-16);
-    expect_near_relative(tq_heat_analytic.derivative_wrt_temperature,
-        tq_heat_fd.derivative_wrt_temperature, 1.0e-8, 1.0e-16);
   }
 
   TEST_F(InelasticDefgradFactorsTest, ThermoViscoplastPublicEvaluationsCanBeCalledInAnyOrder)

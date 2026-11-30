@@ -88,7 +88,6 @@ namespace
     Core::IO::InputParameterContainer viscoplastic_factor_data;
     viscoplastic_factor_data.add("FIBER_READER_ID", matid_fiber_reader);
     viscoplastic_factor_data.add("TAYLOR_QUINNEY_COEFFICIENT", 0.85);
-    viscoplastic_factor_data.add("LINEARIZATION", ViscoplastUtils::LinearizationType::analytic);
     viscoplastic_factor_data.add(
         "MATRIX_EXP_CALC_METHOD", Core::LinAlg::MatrixExpCalcMethod::automatic);
     viscoplastic_factor_data.add(

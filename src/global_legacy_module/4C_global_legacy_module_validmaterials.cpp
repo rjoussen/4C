@@ -2761,11 +2761,6 @@ std::unordered_map<Core::Materials::MaterialType, Core::IO::InputSpec> Global::v
                         "(logarithmic transformation of the "
                         "evolution equation for the plastic deformation gradient -> default)",
                     .default_value = ViscoplastUtils::TimIntType::logarithmic}),
-            parameter<ViscoplastUtils::LinearizationType>("LINEARIZATION",
-                {.description =
-                        "utilized material linearization: analytic | perturb_based (based on "
-                        "perturbations of the current state)",
-                    .default_value = ViscoplastUtils::LinearizationType::analytic}),
             parameter<Core::LinAlg::MatrixExpCalcMethod>("MATRIX_EXP_CALC_METHOD",
                 {.description = "chosen computation method for matrix exponential (default: "
                                 "automatic method selection based on matrix characteristics)",

@@ -211,14 +211,6 @@ namespace Mat
                     ///< evolution of the plastic deformation gradient
     };
 
-    /// enum class for material linearization types
-    enum class LinearizationType
-    {
-      analytic,  ///< analytical linearization involving the solution of a linear system of
-                 ///< equations,
-      perturbation_based,  ///< linearization based on perturbing the current state
-    };
-
     //! matrix exponential and logarithm evaluation utilities
     struct MatrixExpLogUtils
     {
