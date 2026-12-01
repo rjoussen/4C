@@ -66,7 +66,10 @@ namespace
     stress_stiffness,
     /// stress and stiffness tensor followed by the derivative of the stress wrt. the
     /// temperature at the same state, (like in a monolithic TSI iteration)
-    stress_stiffness_temperature_derivative
+    stress_stiffness_temperature_derivative,
+    /// stress and stiffness tensor followed by the mechanical heat source at the same state (like
+    /// in a TSI iteration)
+    stress_stiffness_heat_source
   };
 
   constexpr int matid_coup_neo_hooke = 1;
@@ -350,6 +353,9 @@ namespace
     }
 
     const auto [F, E] = get_deformation(plastic_state, mat_behavior);
+    // strain rate of a time step starting from the undeformed state (backward difference, as in the
+    // thermo element), only needed for the thermoelastic part of the mechanical heat source
+    const Core::LinAlg::SymmetricTensor<double, 3, 3> strain_rate = 1.0 / time_step_size * E;
     Core::LinAlg::SymmetricTensor<double, 3, 3> stress{};
     Core::LinAlg::SymmetricTensor<double, 3, 3, 3, 3> cmat{};
 
@@ -400,6 +406,12 @@ namespace
             (*material)->evaluate_d_stress_d_scalar(F, E, params, context, gp, ele_gid);
         benchmark::DoNotOptimize(dstress_dT);
       }
+      if constexpr (evaluation == EvaluationType::stress_stiffness_heat_source)
+      {
+        Mat::ThermoMechanicalHeatSource heat_source = (*material)->evaluate_mechanical_heat_source(
+            ref_temperature, Mat::DeformationState(E, F), strain_rate, context, gp, ele_gid);
+        benchmark::DoNotOptimize(heat_source);
+      }
       // increment material iterator
       material++;
     }
@@ -413,6 +425,8 @@ BENCHMARK(evaluate_multiplicative_split_with_viscoplastic_factor<PlasticState::e
     TemperatureCoupling::on>);
 BENCHMARK(evaluate_multiplicative_split_with_viscoplastic_factor<PlasticState::elastic,
     TemperatureCoupling::on, EvaluationType::stress_stiffness_temperature_derivative>);
+BENCHMARK(evaluate_multiplicative_split_with_viscoplastic_factor<PlasticState::elastic,
+    TemperatureCoupling::on, EvaluationType::stress_stiffness_heat_source>);
 
 // Plastic
 BENCHMARK(evaluate_multiplicative_split_with_viscoplastic_factor<PlasticState::plastic,
@@ -421,6 +435,8 @@ BENCHMARK(evaluate_multiplicative_split_with_viscoplastic_factor<PlasticState::p
     TemperatureCoupling::on>);
 BENCHMARK(evaluate_multiplicative_split_with_viscoplastic_factor<PlasticState::plastic,
     TemperatureCoupling::on, EvaluationType::stress_stiffness_temperature_derivative>);
+BENCHMARK(evaluate_multiplicative_split_with_viscoplastic_factor<PlasticState::plastic,
+    TemperatureCoupling::on, EvaluationType::stress_stiffness_heat_source>);
 
 // Plastic + transversely isotropic
 BENCHMARK(evaluate_multiplicative_split_with_viscoplastic_factor<PlasticState::plastic,
