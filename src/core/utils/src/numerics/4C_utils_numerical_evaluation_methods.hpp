@@ -10,9 +10,16 @@
 
 #include "4C_config.hpp"
 
+#include "4C_linalg_symmetric_tensor.hpp"
+#include "4C_linalg_tensor.hpp"
+#include "4C_linalg_tensor_internals.hpp"
+
+#include <concepts>
+#include <cstddef>
 #include <functional>
 #include <initializer_list>
 #include <span>
+#include <type_traits>
 
 FOUR_C_NAMESPACE_OPEN
 
@@ -61,28 +68,73 @@ namespace Core::Utils
       const std::function<double(double)>& func, const double x, const double delta_x);
 
   /*!
-   * @brief Evaluate the first derivative of f(x) w.r.t. x using central differences
+   * @brief Evaluate the first derivative of a function f(x) w.r.t. x at @p x using central
+   * differences
    *
-   * @param[in]     f_i_minus_1 Solution f(x_{i-1})
-   * @param[in]     f_i_plus_1 Solution f(x_{i+1})
-   * @param[in]     delta_x Step size x_{i+1}-x_i
-   * @param[out]    dfdx First derivative of f at x_i
-   */
-  double first_derivative_central_differences(
-      const double f_i_minus_1, const double f_i_plus_1, const double delta_x);
-
-  /*!
-   * @brief Evaluate the second derivative of f(x) w.r.t. x using central differences
+   * For a scalar \f$ x \f$, the derivative is
+   * \f$ \frac{\partial f}{\partial x} \approx \frac{f(x + \Delta x) - f(x - \Delta x)}{2 \Delta x}
+   * \f$. For a tensor \f$ \boldsymbol{x} \f$, f is perturbed along each basis tensor
+   * \f$ \boldsymbol{e}_I \f$ of the shape of \f$ \boldsymbol{x} \f$, e.g.,
+   * \f$ \boldsymbol{e}_k \otimes \boldsymbol{e}_l \f$ for a 2-tensor:
+   * \f$ \frac{\partial f}{\partial \boldsymbol{x}} \approx \sum_I
+   * \frac{f(\boldsymbol{x} + \Delta x \boldsymbol{e}_I) - f(\boldsymbol{x} - \Delta x
+   * \boldsymbol{e}_I)}{2 \Delta x} \otimes \boldsymbol{e}_I \f$.
    *
-   * @param[in]     f_i_minus_1 Solution f(x_{i-1})
-   * @param[in]     f_i Solution f(x_{i})
-   * @param[in]     f_i_plus_1 Solution f(x_{i+1})
-   * @param[in]     delta_x Step size x_{i+1}-x_i
-   * @param[out]    ddfddx Second derivative of f at x_i
+   * For a symmetric 2-tensor \f$ \boldsymbol{x} \f$, f is evaluated at the symmetric part of the
+   * perturbed full tensor, which yields the derivative with minor symmetry.
+   *
+   * @param[in]     func Function f(x) that returns a scalar, a tensor or a symmetric tensor
+   * @param[in]     x Scalar, tensor or symmetric 2-tensor at which the derivative is evaluated
+   * @param[in]     delta_x Step size
+   * @return Derivative with the indices of f followed by those of x
    */
-  double second_derivative_central_differences(
-      const double f_i_minus_1, const double f_i, const double f_i_plus_1, const double delta_x);
+  template <typename Function, typename X>
+    requires(std::invocable<const Function&, const X&> &&
+             (std::is_arithmetic_v<X> ||
+                 (Core::LinAlg::is_tensor<X> && !Core::LinAlg::is_compressed_tensor<X>) ||
+                 (Core::LinAlg::is_symmetric_tensor<X> && X::rank() == 2)))
+  auto evaluate_derivative_central_differences(
+      const Function& func, const X& x, const double delta_x)
+  {
+    if constexpr (std::is_arithmetic_v<X>)
+    {
+      return (func(x + delta_x) - func(x - delta_x)) / (2.0 * delta_x);
+    }
+    else if constexpr (Core::LinAlg::is_symmetric_tensor<X>)
+    {
+      const auto func_of_full = [&](const auto& x_full)
+      {
+        return func(
+            Core::LinAlg::assume_symmetry(0.5 * (x_full + Core::LinAlg::transpose(x_full))));
+      };
+      return evaluate_derivative_central_differences(
+          func_of_full, Core::LinAlg::get_full(x), delta_x);
+    }
+    else
+    {
+      // df/de_I dyadic e_I
+      const auto dyadic_with_basis = [](const auto& df_de, const X& e)
+      {
+        using Y = std::remove_cvref_t<decltype(df_de)>;
+        if constexpr (std::is_arithmetic_v<Y>)
+          return df_de * e;
+        else if constexpr (Core::LinAlg::is_compressed_tensor<Y>)
+          return Core::LinAlg::dyadic(Core::LinAlg::get_full(df_de), e);
+        else
+          return Core::LinAlg::dyadic(df_de, e);
+      };
 
+      decltype(dyadic_with_basis(func(x), x)) dfdx{};
+      for (std::size_t I = 0; I < X::size(); ++I)
+      {
+        X e_I{};
+        e_I.data()[I] = 1.0;
+        dfdx += dyadic_with_basis(
+            (func(x + delta_x * e_I) - func(x - delta_x * e_I)) / (2.0 * delta_x), e_I);
+      }
+      return dfdx;
+    }
+  }
 
   /// Status for the computation of the general, signed log-sum-exp operation \f$ \log(y) =
   /// \log\left[\sum_{i=1}^{N} p_i \exp( x_i )\right] \f$
