@@ -2737,7 +2737,6 @@ Mat::InelasticDefgradTransvIsotropElastViscoplast::evaluate_internal_dissipation
   }
 
   // Taylor-Quinney approximation of the internal dissipation
-  // The contribution from the partial derivative of the dissipation is neglected.
   InternalDissipation D_int;
   D_int.value = parameter()->taylor_quinney_coefficient() *
                 thermo_mechanical_coupling_state.equiv_stress *
@@ -2750,6 +2749,92 @@ Mat::InelasticDefgradTransvIsotropElastViscoplast::evaluate_internal_dissipation
   D_int.derivative_wrt_temperature = ViscoplastUtils::compute_taylor_quinney_wrt_temperature(
       parameter()->taylor_quinney_coefficient(), thermo_mechanical_coupling_state,
       thermo_mechanical_coupling_state_derivatives, history_variables_wrt_temperature);
+
+  // partial temperature derivative of the dissipation M_theta : L_p at fixed internal variables
+  // P = dM_theta/dT : L_p = -(C_e . dS_T/dT) : L_p. Without plastic flow, it vanishes together with
+  // its derivatives (consistent with the derivatives of the history variables).
+  if (std::abs(thermo_mechanical_coupling_state.plastic_strain_rate * time_step_tracker_.dt) <=
+      ViscoplastUtils::zero_plastic_strain_increment)
+    return D_int;
+
+  const Core::LinAlg::Matrix<3, 3>& iFinM =
+      time_step_quantities_.current_plastic_defgrad_inverse[gp_];
+  const double plastic_strain = time_step_quantities_.current_plastic_strain[gp_];
+  const ViscoplastUtils::StateQuantities state_quantities =
+      evaluate_state_quantities(local_integration_input, iFinM, plastic_strain, err_status,
+          ViscoplastUtils::StateQuantityEvalType::full_eval);
+  const ViscoplastUtils::StateQuantityDerivatives state_quantity_derivatives =
+      evaluate_state_quantity_derivatives(local_integration_input, iFinM, plastic_strain,
+          err_status, ViscoplastUtils::StateQuantityDerivEvalType::full_eval, state_quantities);
+  if (err_status != ViscoplastUtils::ErrorType::no_errors)
+  {
+    Core::Mat::StepReduction::request_or_throw_error(
+        std::format("Could not evaluate the state quantities for the partial temperature "
+                    "derivative of the dissipation! Error: {}",
+            ViscoplastUtils::get_detailed_error_message_for_error_type(err_status)));
+  }
+
+  const ThermalExpansionStress thermal_expansion_stress =
+      evaluate_thermal_expansion_stress(elastic_material_, thermal_expansion_coefficient_,
+          temperature - ref_temperature_, {}, gp_, ele_gid_, 2);
+  const Core::LinAlg::SymmetricTensor<double, 3, 3>& dST_dT =
+      thermal_expansion_stress.temperature_derivative;
+  const Core::LinAlg::SymmetricTensor<double, 3, 3>& d2ST_dT2 =
+      *thermal_expansion_stress.second_temperature_derivative;
+
+  // total derivatives of F_p^{-1} and L_p w.r.t. C and T (via F_p^{-1} and eps_p from the local
+  // Newton, given in its Voigt notation)
+  const Core::LinAlg::Matrix<9, 6>& diFin_dC_V =
+      history_variables_wrt_cauchy_green.inv_plastic_defgrad_wrt_cauchy_green;
+  const Core::LinAlg::Matrix<9, 1>& diFin_dT_V =
+      history_variables_wrt_temperature.inv_plastic_defgrad_wrt_temperature;
+  Core::LinAlg::Matrix<9, 6> dlp_dC_V = state_quantity_derivatives.curr_dlpdC;
+  dlp_dC_V.multiply(1.0, state_quantity_derivatives.curr_dlpdiFin, diFin_dC_V, 1.0);
+  dlp_dC_V.multiply(1.0, state_quantity_derivatives.curr_dlpdepsp,
+      history_variables_wrt_cauchy_green.plastic_strain_wrt_cauchy_green, 1.0);
+  Core::LinAlg::Matrix<9, 1> dlp_dT_V = state_quantity_derivatives.curr_dlpdT;
+  dlp_dT_V.multiply(1.0, state_quantity_derivatives.curr_dlpdiFin, diFin_dT_V, 1.0);
+  dlp_dT_V.update(history_variables_wrt_temperature.plastic_strain_wrt_temperature,
+      state_quantity_derivatives.curr_dlpdepsp, 1.0);
+
+  const Core::LinAlg::SymmetricTensor<double, 3, 3>& Ce = state_quantities.curr_Ce;
+  const auto iFin = Core::LinAlg::make_tensor_view(iFinM);
+  const auto lp = Core::LinAlg::make_tensor_view(state_quantities.curr_lpM);
+  const auto C = Core::LinAlg::make_tensor_view(local_integration_input.right_cg);
+
+  // partial derivatives of P w.r.t. L_p, C_e and F_p^{-1} (via C_e = F_p^{-T} . C . F_p^{-1})
+  const Core::LinAlg::Tensor<double, 3, 3> dP_dlp = -1.0 * Core::LinAlg::dot(Ce, dST_dT);
+  const Core::LinAlg::Tensor<double, 3, 3> lp_dST_dT = Core::LinAlg::dot(lp, dST_dT);
+  const Core::LinAlg::SymmetricTensor<double, 3, 3> dP_dCe =
+      Core::LinAlg::assume_symmetry(-0.5 * (lp_dST_dT + Core::LinAlg::transpose(lp_dST_dT)));
+  const Core::LinAlg::Tensor<double, 3, 3> dP_diFin =
+      2.0 * Core::LinAlg::dot(Core::LinAlg::dot(C, iFin), dP_dCe);
+
+  // the partial derivatives w.r.t. L_p and F_p^{-1} in the Voigt notation of the local Newton
+  const auto make_voigt9 = [](const Core::LinAlg::Tensor<double, 3, 3>& tensor)
+  {
+    Core::LinAlg::Matrix<9, 1> voigt;
+    Core::LinAlg::Voigt::matrix_3x3_to_9x1(Core::LinAlg::make_matrix(tensor), voigt);
+    return voigt;
+  };
+  const Core::LinAlg::Matrix<9, 1> dP_dlp_V = make_voigt9(dP_dlp);
+  const Core::LinAlg::Matrix<9, 1> dP_diFin_V = make_voigt9(dP_diFin);
+
+  auto& P = D_int.partial_derivative_wrt_temperature;
+  P.value = Core::LinAlg::ddot(dP_dlp, lp);
+
+  // dP/dC via L_p and F_p^{-1} (Voigt stress form), and dP/dE = 2 dP/dC
+  Core::LinAlg::Matrix<6, 1> dP_dC_via_lp_and_iFin_V;
+  dP_dC_via_lp_and_iFin_V.multiply_tn(1.0, dlp_dC_V, dP_dlp_V, 0.0);
+  dP_dC_via_lp_and_iFin_V.multiply_tn(1.0, diFin_dC_V, dP_diFin_V, 1.0);
+  P.derivative_wrt_strain =
+      2.0 * (Core::LinAlg::assume_symmetry(Core::LinAlg::dot(
+                 Core::LinAlg::dot(iFin, dP_dCe), Core::LinAlg::transpose(iFin))) +
+                Core::LinAlg::make_symmetric_tensor_from_stress_like_voigt_matrix(
+                    dP_dC_via_lp_and_iFin_V));
+
+  P.derivative_wrt_temperature = -Core::LinAlg::ddot(Core::LinAlg::dot(Ce, d2ST_dT2), lp) +
+                                 dP_dlp_V.dot(dlp_dT_V) + dP_diFin_V.dot(diFin_dT_V);
 
   return D_int;
 }
