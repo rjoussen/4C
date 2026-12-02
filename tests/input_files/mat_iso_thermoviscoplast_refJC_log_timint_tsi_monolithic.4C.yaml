@@ -135,25 +135,25 @@ RESULT DESCRIPTION:
       DIS: "structure"
       NODE: 4
       QUANTITY: "dispy"
-      VALUE: -0.00396281288508335
+      VALUE: -0.0039624167970851
       TOLERANCE: 1e-12
   - STRUCTURE:
       DIS: "structure"
       NODE: 5
       QUANTITY: "dispx"
-      VALUE: -0.00396281288508429
+      VALUE: -0.00396241679708584
       TOLERANCE: 1e-12
   - STRUCTURE:
       DIS: "structure"
       NODE: 8
       QUANTITY: "dispx"
-      VALUE: -0.0039628128850829
+      VALUE: -0.00396241679708513
       TOLERANCE: 1e-12
   - STRUCTURE:
       DIS: "structure"
       NODE: 8
       QUANTITY: "dispy"
-      VALUE: -0.00396281288508362
+      VALUE: -0.00396241679708583
       TOLERANCE: 1e-12
   - STRUCTURE:
       DIS: "structure"
@@ -165,67 +165,67 @@ RESULT DESCRIPTION:
       DIS: "structure"
       NODE: 6
       QUANTITY: "dispx"
-      VALUE: -0.00396281288508428
+      VALUE: -0.00396241679708964
       TOLERANCE: 1e-12
   - STRUCTURE:
       DIS: "structure"
       NODE: 4
       QUANTITY: "stress_zz"
-      VALUE: 978.283170369635
+      VALUE: 978.264680939877
       TOLERANCE: 1e-8
   - STRUCTURE:
       DIS: "structure"
       NODE: 8
       QUANTITY: "stress_zz"
-      VALUE: 978.283170369977
+      VALUE: 978.264680940305
       TOLERANCE: 1e-8
   - THERMAL:
       DIS: thermo
       NODE: 1
       QUANTITY: temp
-      VALUE: 293.215785155906
+      VALUE: 293.240936711563
       TOLERANCE: 1e-9
   - THERMAL:
       DIS: thermo
       NODE: 2
       QUANTITY: temp
-      VALUE: 293.215785155891
+      VALUE: 293.240936711562
       TOLERANCE: 1e-9
   - THERMAL:
       DIS: thermo
       NODE: 3
       QUANTITY: temp
-      VALUE: 293.215785155905
+      VALUE: 293.24093671156
       TOLERANCE: 1e-9
   - THERMAL:
       DIS: thermo
       NODE: 4
       QUANTITY: temp
-      VALUE: 293.215785155892
+      VALUE: 293.240936711565
       TOLERANCE: 1e-9
   - THERMAL:
       DIS: thermo
       NODE: 5
       QUANTITY: temp
-      VALUE: 293.215785155893
+      VALUE: 293.240936711564
       TOLERANCE: 1e-9
   - THERMAL:
       DIS: thermo
       NODE: 6
       QUANTITY: temp
-      VALUE: 293.215785155907
+      VALUE: 293.240936711565
       TOLERANCE: 1e-9
   - THERMAL:
       DIS: thermo
       NODE: 7
       QUANTITY: temp
-      VALUE: 293.215785155891
+      VALUE: 293.240936711564
       TOLERANCE: 1e-9
   - THERMAL:
       DIS: thermo
       NODE: 8
       QUANTITY: temp
-      VALUE: 293.215785155902
+      VALUE: 293.240936711557
       TOLERANCE: 1e-9
 DESIGN POINT DIRICH CONDITIONS:
   - E: 1

@@ -248,8 +248,8 @@ namespace
    * The same setup, instantiated with temperature coupling only. Checks additionally:
    *
    * - the derivative of the stress w.r.t. the temperature equals its central difference
-   * - the derivatives of the Taylor-Quinney dissipation w.r.t. C and T equal their central
-   *   differences
+   * - the derivatives of the dissipation (Taylor-Quinney) and of its partial temperature
+   *   derivative w.r.t. C and T equal their central differences
    */
   class MultiplicativeSplitDefgradElastHyperViscoplastWithTemperatureTest
       : public MultiplicativeSplitDefgradElastHyperViscoplastTest
@@ -275,32 +275,49 @@ namespace
       return multiplicative_split_->evaluate_internal_dissipation(
           T, Mat::DeformationState(green_lagrange(F), F), context_, gp, ele_gid);
     };
-    const Mat::InternalDissipation D_int = dissipation(F_, *temperature_);
 
-    // analytic: dD_int/dF_kl = dD_int/dE_mn dE_mn/dF_kl = F_km dD_int/dE_ml
-    const Core::LinAlg::Tensor<double, 3, 3> dD_int_dF =
-        Core::LinAlg::einsum<"km", "ml">(F_, D_int.derivative_wrt_strain);
-
-    // the dissipation is strongly nonlinear, a small step keeps the truncation error low
-    const auto D_int_of_F = [&](const Core::LinAlg::Tensor<double, 3, 3>& F)
-    { return dissipation(F, *temperature_).value; };
-    const auto dD_int_dF_fd =
-        Core::Utils::evaluate_derivative_central_differences(D_int_of_F, F_, 1.0e-7);
-
-    const auto D_int_of_T = [&](const double T) { return dissipation(F_, T).value; };
-    const double dD_int_dT_fd =
-        Core::Utils::evaluate_derivative_central_differences(D_int_of_T, *temperature_, 1.0e-3);
-
-    // without plastic flow, the dissipation and its derivatives vanish
-    if (plastic_state_ == PlasticState::elastic)
+    // checks the derivatives w.r.t. F and T of the quantity Q selected from the dissipation
+    // against their central differences
+    const auto expect_derivatives_equal_central_difference = [&](const auto& select)
     {
-      FOUR_C_EXPECT_NEAR(dD_int_dF, dD_int_dF_fd, 1.0e-12);
-      EXPECT_NEAR(D_int.derivative_wrt_temperature, dD_int_dT_fd, 1.0e-12);
+      const auto Q = select(dissipation(F_, *temperature_));
+
+      // analytic: dQ/dF_kl = dQ/dE_mn dE_mn/dF_kl = F_km dQ/dE_ml
+      const Core::LinAlg::Tensor<double, 3, 3> dQ_dF =
+          Core::LinAlg::einsum<"km", "ml">(F_, Q.derivative_wrt_strain);
+
+      // the dissipation is strongly nonlinear, a small step keeps the truncation error low
+      const auto Q_of_F = [&](const Core::LinAlg::Tensor<double, 3, 3>& F)
+      { return select(dissipation(F, *temperature_)).value; };
+      const auto dQ_dF_cd =
+          Core::Utils::evaluate_derivative_central_differences(Q_of_F, F_, 1.0e-7);
+
+      const auto Q_of_T = [&](const double T) { return select(dissipation(F_, T)).value; };
+      const double dQ_dT_cd =
+          Core::Utils::evaluate_derivative_central_differences(Q_of_T, *temperature_, 1.0e-3);
+
+      // without plastic flow, the dissipation and its derivatives vanish
+      if (plastic_state_ == PlasticState::elastic)
+      {
+        FOUR_C_EXPECT_NEAR(dQ_dF, dQ_dF_cd, 1.0e-12);
+        EXPECT_NEAR(Q.derivative_wrt_temperature, dQ_dT_cd, 1.0e-12);
+      }
+      else
+      {
+        expect_near_central_difference(dQ_dF, dQ_dF_cd);
+        expect_near_central_difference(Q.derivative_wrt_temperature, dQ_dT_cd);
+      }
+    };
+
+    {
+      SCOPED_TRACE("dissipation");
+      expect_derivatives_equal_central_difference(
+          [](const Mat::InternalDissipation& D_int) { return D_int; });
     }
-    else
     {
-      expect_near_central_difference(dD_int_dF, dD_int_dF_fd);
-      expect_near_central_difference(D_int.derivative_wrt_temperature, dD_int_dT_fd);
+      SCOPED_TRACE("partial temperature derivative of the dissipation");
+      expect_derivatives_equal_central_difference([](const Mat::InternalDissipation& D_int)
+          { return D_int.partial_derivative_wrt_temperature; });
     }
   }
 

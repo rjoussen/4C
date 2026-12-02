@@ -1529,8 +1529,29 @@ namespace Mat
         const Core::LinAlg::Matrix<6, 9>& dSdiFinj, Core::LinAlg::Matrix<6, 1>& dstressdT) override;
 
     /*!
-     * @brief Evaluate the internal dissipation of this inelastic factor and its linearizations,
-     * approximated by the Taylor-Quinney ansatz.
+     * @brief Evaluate the internal dissipation of this inelastic factor, its partial temperature
+     * derivative and their linearizations
+     *
+     * The dissipation \f$ \mathcal{D}_\text{int} = \mathbf{M}_\theta : \mathbf{L}_\text{p} \f$ is
+     * approximated by the Taylor-Quinney ansatz \f$ \xi_\text{TQ} \bar{\sigma}
+     * \dot{\varepsilon}_\text{p} \f$. Its partial temperature derivative at fixed internal
+     * variables is not scaled by \f$ \xi_\text{TQ} \f$:
+     *
+     * \f[
+     *   \frac{\partial \mathcal{D}_\text{int}}{\partial T}
+     *   = \frac{\partial \mathbf{M}_\theta}{\partial T} : \mathbf{L}_\text{p}
+     *   = -\left( \mathbf{C}_\text{e} \cdot \frac{\partial \mathbf{S}_T}{\partial T} \right)
+     *     : \mathbf{L}_\text{p}.
+     * \f]
+     *
+     * The resulting heat source \f$ -T \partial \mathcal{D}_\text{int} / \partial T \f$ is the
+     * structural plastic heating (see Simo & Miehe 1992). Together with the structural elastic
+     * heating \f$ T \frac{\partial \mathbf{S}}{\partial T} : \dot{\mathbf{E}} \f$ at fixed
+     * internal variables, it yields the thermoelastic heating due to the elastic deformation rate
+     * only, \f$ \frac{1}{2} T \frac{\partial \mathbf{S}_\theta}{\partial T} :
+     * \dot{\mathbf{C}}_\text{e} \f$. For a plastic velocity gradient
+     * \f$ \mathbf{L}_\text{p} = \dot{\varepsilon}_\text{p} \mathbf{N}_\text{p} \f$, it equals
+     * \f$ -T \frac{\partial \bar{\sigma}}{\partial T} \dot{\varepsilon}_\text{p} \f$.
      *
      * @param[in] context Evaluation context, providing access to the current timestep and total
      * time
@@ -1540,8 +1561,8 @@ namespace Mat
      * @param[in] iFin_other Already computed inverse inelastic deformation gradient
      *              (from already computed inelastic factors in the multiplicative split material)
      * @param[in] temperature Absolute current temperature
-     * @return internal dissipation and its derivatives w.r.t. temperature and the
-     *         Green-Lagrange strain
+     * @return internal dissipation and its partial temperature derivative, both with their
+     *         derivatives w.r.t. temperature and the Green-Lagrange strain
      */
     [[nodiscard]] InternalDissipation evaluate_internal_dissipation(
         const EvaluationContext<3>& context, const int gp, const int eleGID,
