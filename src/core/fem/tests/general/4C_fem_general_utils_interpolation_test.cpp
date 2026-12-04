@@ -68,4 +68,22 @@ namespace
     FOUR_C_EXPECT_NEAR(test_val, ref_val, 1.0e-10);
   }
 
+  TEST(ElementServiceTest, TestProjectNodalQuantityToXiCellTypeAtRuntime)
+  {
+    const std::vector<double> xi = {0.01, 0.25, 0.115};
+    std::vector<double> nodal_quantity = {1.0, 1.1, 1.2, 1.3, 1.4, 1.5, 1.6, 1.7, 1.8, 1.9};
+    std::vector<double> ref_val = {1.645885};
+    auto test_val = Core::FE::interpolate_to_xi(Core::FE::CellType::tet10, xi, nodal_quantity);
+    FOUR_C_EXPECT_NEAR(test_val, ref_val, 1.0e-10);
+  }
+
+  TEST(ElementServiceTest, TestProjectNodalVectorToXiQuad4AtRuntime)
+  {
+    // the nodal positions in parameter space, which are interpolated exactly
+    const std::vector<double> xi = {0.3, -0.6};
+    std::vector<double> nodal_quantity = {-1.0, -1.0, 1.0, -1.0, 1.0, 1.0, -1.0, 1.0};
+    auto test_val = Core::FE::interpolate_to_xi(Core::FE::CellType::quad4, xi, nodal_quantity);
+    FOUR_C_EXPECT_NEAR(test_val, xi, 1.0e-14);
+  }
+
 }  // namespace

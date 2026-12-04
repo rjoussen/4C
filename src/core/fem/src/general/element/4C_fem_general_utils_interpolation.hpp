@@ -15,6 +15,7 @@
 #include "4C_fem_general_utils_fem_shapefunctions.hpp"
 #include "4C_linalg_fixedsizematrix.hpp"
 
+#include <span>
 #include <vector>
 
 FOUR_C_NAMESPACE_OPEN
@@ -37,7 +38,7 @@ namespace Core::FE
    */
   template <CellType celltype>
   std::vector<double> interpolate_to_xi(const Core::LinAlg::Matrix<Core::FE::dim<celltype>, 1>& xi,
-      const std::vector<double>& nodal_quantity)
+      std::span<const double> nodal_quantity)
   {
     constexpr int num_nodes = Core::FE::num_nodes(celltype);
 
@@ -56,6 +57,26 @@ namespace Core::FE
     }
 
     return projected_quantities;
+  }
+
+  /*!
+   * @brief interpolate_to_xi() for a cell type given at runtime
+   *
+   * @param celltype Cell type (see LagrangeCellTypes)
+   * @param xi Position in local coordinates, as many as the dimension of the cell type
+   * @param nodal_quantity Nodal vector of the quantity
+   * @return Quantities at xi
+   */
+  inline std::vector<double> interpolate_to_xi(
+      CellType celltype, std::span<const double> xi, std::span<const double> nodal_quantity)
+  {
+    return cell_type_switch<LagrangeCellTypes>(celltype,
+        [&](auto celltype_t)
+        {
+          constexpr CellType cell = celltype_t();
+          return interpolate_to_xi<cell>(
+              Core::LinAlg::Matrix<dim<cell>, 1>(xi.data()), nodal_quantity);
+        });
   }
 }  // namespace Core::FE
 
