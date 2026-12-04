@@ -9,6 +9,7 @@
 
 #include "4C_linalg_utils_tensor_interpolation.hpp"
 
+#include "4C_fem_general_largerotations.hpp"
 #include "4C_linalg_fixedsizematrix.hpp"
 #include "4C_linalg_fixedsizematrix_voigt_notation.hpp"
 #include "4C_linalg_serialdensesolver.hpp"
@@ -718,77 +719,10 @@ Core::LinAlg::Matrix<3, 3> Core::LinAlg::matrix_3x3_spatial_stretch(
 Core::LinAlg::Matrix<3, 1> Core::LinAlg::calc_rot_vect_from_rot_matrix(
     const Core::LinAlg::Matrix<3, 3>& rot_matrix)
 {
-  // declare output rotation vector
-  Core::LinAlg::Matrix<3, 1> rot_vect(Core::LinAlg::Initialization::zero);
-
-  // --> interpolate quaternion from rotation matrix using Spurrier's algorithm
-
-  // utilities
-  Core::LinAlg::Matrix<4, 1> tensor_characteristics(Core::LinAlg::Initialization::zero);
-  Core::LinAlg::Matrix<4, 1> quaternion(Core::LinAlg::Initialization::zero);
-  double max_value = 0.0;
-
-  // compute tensor characteristics for the algorithm
-  tensor_characteristics(0) = rot_matrix(0, 0) + rot_matrix(1, 1) + rot_matrix(2, 2);
-  tensor_characteristics(1) = rot_matrix(0, 0);
-  tensor_characteristics(2) = rot_matrix(1, 1);
-  tensor_characteristics(3) = rot_matrix(2, 2);
-
-  // get the max. value of the computed tensor characteristics
-  max_value = tensor_characteristics.max_value();
-
-  // get corresponding quaternion based on the max. value
-  if (max_value == tensor_characteristics(0))
-  {
-    quaternion(0) = 1.0 / 2.0 * std::sqrt(1.0 + max_value);
-    quaternion(1) = 1.0 / 4.0 * (rot_matrix(2, 1) - rot_matrix(1, 2)) / quaternion(0);
-    quaternion(2) = 1.0 / 4.0 * (rot_matrix(0, 2) - rot_matrix(2, 0)) / quaternion(0);
-    quaternion(3) = 1.0 / 4.0 * (rot_matrix(1, 0) - rot_matrix(0, 1)) / quaternion(0);
-  }
-  else if (max_value == tensor_characteristics(1))
-  {
-    quaternion(1) =
-        std::sqrt(1.0 / 2.0 * rot_matrix(0, 0) + 1.0 / 4.0 * (1.0 - tensor_characteristics(0)));
-
-    quaternion(0) = 1.0 / 4.0 * (rot_matrix(2, 1) - rot_matrix(1, 2)) / quaternion(1);
-
-    quaternion(2) = 1.0 / 4.0 * (rot_matrix(1, 0) + rot_matrix(0, 1)) / quaternion(1);
-    quaternion(3) = 1.0 / 4.0 * (rot_matrix(2, 0) + rot_matrix(0, 2)) / quaternion(1);
-  }
-  else if (max_value == tensor_characteristics(2))
-  {
-    quaternion(2) =
-        std::sqrt(1.0 / 2.0 * rot_matrix(1, 1) + 1.0 / 4.0 * (1.0 - tensor_characteristics(0)));
-
-    quaternion(0) = 1.0 / 4.0 * (rot_matrix(0, 2) - rot_matrix(2, 0)) / quaternion(2);
-
-    quaternion(1) = 1.0 / 4.0 * (rot_matrix(0, 1) + rot_matrix(1, 0)) / quaternion(2);
-    quaternion(3) = 1.0 / 4.0 * (rot_matrix(2, 1) + rot_matrix(1, 2)) / quaternion(2);
-  }
-  else if (max_value == tensor_characteristics(3))
-  {
-    quaternion(3) =
-        std::sqrt(1.0 / 2.0 * rot_matrix(2, 2) + 1.0 / 4.0 * (1.0 - tensor_characteristics(0)));
-
-    quaternion(0) = 1.0 / 4.0 * (rot_matrix(1, 0) - rot_matrix(0, 1)) / quaternion(3);
-
-    quaternion(1) = 1.0 / 4.0 * (rot_matrix(0, 2) + rot_matrix(2, 0)) / quaternion(3);
-    quaternion(2) = 1.0 / 4.0 * (rot_matrix(1, 2) + rot_matrix(2, 1)) / quaternion(3);
-  }
-  // compute unit quaternion
-  Core::LinAlg::Matrix<4, 1> unit_quaternion(Core::LinAlg::Initialization::zero);
-  unit_quaternion.update(1.0 / quaternion.norm2(), quaternion, 0.0);
-
-  // extract rotation vector
-  rot_vect.clear();
-  if (1.0 - unit_quaternion(0) > 1.0e-16)  // otherwise rot_vect = 0
-  {
-    double rot_theta = 2.0 * std::acos(unit_quaternion(0));
-    rot_vect(0) = rot_theta / std::sin(rot_theta / 2.0) * unit_quaternion(1);
-    rot_vect(1) = rot_theta / std::sin(rot_theta / 2.0) * unit_quaternion(2);
-    rot_vect(2) = rot_theta / std::sin(rot_theta / 2.0) * unit_quaternion(3);
-  }
-
+  Core::LinAlg::Matrix<4, 1> quaternion;
+  Core::LargeRotations::triadtoquaternion(rot_matrix, quaternion);
+  Core::LinAlg::Matrix<3, 1> rot_vect;
+  Core::LargeRotations::quaterniontoangle(quaternion, rot_vect);
   return rot_vect;
 }
 
@@ -797,47 +731,8 @@ Core::LinAlg::Matrix<3, 1> Core::LinAlg::calc_rot_vect_from_rot_matrix(
 Core::LinAlg::Matrix<3, 3> Core::LinAlg::calc_rot_matrix_from_rot_vect(
     const Core::LinAlg::Matrix<3, 1>& rot_vect)
 {
-  // auxiliaries
-  Core::LinAlg::Matrix<3, 3> id3x3(Core::LinAlg::Initialization::zero);
-  for (int i = 0; i < 3; ++i) id3x3(i, i) = 1.0;
-
-  // declare output matrix
-  Core::LinAlg::Matrix<3, 3> rot_matrix(Core::LinAlg::Initialization::zero);
-
-  // add unit tensor to the rotation tensor
-  rot_matrix.update(1.0, id3x3, 0.0);
-
-  // get angle
-  double angle = rot_vect.norm2();
-
-  // check whether angle is larger than 0.0 -> in that case compute the further terms for the
-  // rotation tensor
-  if (angle > 1.0e-16)
-  {
-    // get normalized rotation vector
-    Core::LinAlg::Matrix<3, 1> norm_rot_vect(Core::LinAlg::Initialization::zero);
-    norm_rot_vect.update(1.0 / angle, rot_vect, 0.0);
-
-    // compute S matrix with components from the normalized rotation vector
-    Core::LinAlg::Matrix<3, 3> S(Core::LinAlg::Initialization::zero);
-    S(0, 1) = -norm_rot_vect(2);
-    S(1, 0) = -S(0, 1);
-    S(0, 2) = norm_rot_vect(1);
-    S(2, 0) = -S(0, 2);
-    S(1, 2) = -norm_rot_vect(0);
-    S(2, 1) = -S(1, 2);
-
-    // update rotation matrix
-    rot_matrix.update(std::sin(angle), S, 1.0);
-
-    // \f$ \bm{S} \bm{S} \f$
-    Core::LinAlg::Matrix<3, 3> SS(Core::LinAlg::Initialization::zero);
-    SS.multiply_nn(1.0, S, S, 0.0);
-
-    // update rotation matrix
-    rot_matrix.update(1.0 - std::cos(angle), SS, 1.0);
-  }
-
+  Core::LinAlg::Matrix<3, 3> rot_matrix;
+  Core::LargeRotations::angletotriad(rot_vect, rot_matrix);
   return rot_matrix;
 }
 

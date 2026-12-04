@@ -559,6 +559,22 @@ namespace
     }
   }
 
+  TEST(LinalgTensorInterpolationTest, RotationVectorFromRotationMatrix)
+  {
+    // small angles (lost by an angle from acos) and angles close to pi with a negative scalar part
+    // of the quaternion from Spurrier's algorithm
+    const std::vector<std::array<double, 3>> rotation_vectors = {{1.0e-12, -2.0e-12, 3.0e-12},
+        {1.0e-6, 2.0e-6, -0.5e-6}, {0.3, -0.2, 0.1}, {-3.0, 0.0, 0.0}, {0.0, 2.0, -2.0}};
+
+    for (const auto& components : rotation_vectors)
+    {
+      Core::LinAlg::Matrix<3, 1> rotation_vector(components.data(), false);
+      const Core::LinAlg::Matrix<3, 1> result = Core::LinAlg::calc_rot_vect_from_rot_matrix(
+          Core::LinAlg::calc_rot_matrix_from_rot_vect(rotation_vector));
+      FOUR_C_EXPECT_NEAR(result, rotation_vector, 1.0e-14 * rotation_vector.norm2());
+    }
+  }
+
 }  // namespace
 
 FOUR_C_NAMESPACE_CLOSE

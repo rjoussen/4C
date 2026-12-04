@@ -285,7 +285,7 @@ namespace Core::LinAlg
    *    -# Satheesh et al., Structure-Preserving Invariant Interpolation Schemes for Invertible
    * Second-Order Tensors, Int J Numerical Methods Eng. 2024, 125, 10.1002/nme.7373, Section 2.2.2
    * @param[in]  rot_matrix  input rotation matrix
-   * @returns  corresponding rotation vector
+   * @returns  corresponding rotation vector, of the rotation angle in [0, pi]
    */
   Core::LinAlg::Matrix<3, 1> calc_rot_vect_from_rot_matrix(
       const Core::LinAlg::Matrix<3, 3>& rot_matrix);
