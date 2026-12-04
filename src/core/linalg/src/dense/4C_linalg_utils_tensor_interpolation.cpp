@@ -18,6 +18,10 @@
 #include "4C_utils_exceptions.hpp"
 #include "4C_utils_fad.hpp"
 
+#include <algorithm>
+#include <cmath>
+#include <numeric>
+
 FOUR_C_NAMESPACE_OPEN
 
 namespace
@@ -584,6 +588,59 @@ Core::LinAlg::SecondOrderTensorInterpolator<loc_dim>::get_interpolated_matrix(
         rot_interp_type_, eigenval_interp_type_);
   }
   return output;
+}
+
+/*--------------------------------------------------------------------*
+ *--------------------------------------------------------------------*/
+Core::LinAlg::Matrix<3, 3> Core::LinAlg::log_euclidean_mean(
+    const std::vector<Core::LinAlg::Matrix<3, 3>>& matrices, const std::vector<double>& weights)
+{
+  FOUR_C_ASSERT_ALWAYS(!matrices.empty() && matrices.size() == weights.size(),
+      "The weighted mean needs the same (nonzero) number of matrices and weights.");
+
+  FOUR_C_ASSERT_ALWAYS(
+      std::abs(std::accumulate(weights.begin(), weights.end(), 0.0) - 1.0) < 1.0e-8,
+      "The weights of the weighted mean must sum up to one.");
+
+  // reference rotation of the rotation vectors
+  const std::size_t base = std::ranges::max_element(weights) - weights.begin();
+  std::vector<Core::LinAlg::Matrix<3, 3>> rotations(matrices.size());
+  std::vector<std::array<std::pair<double, Core::LinAlg::Matrix<3, 1>>, 3>> spectral_pairs(
+      matrices.size());
+  for (std::size_t j = 0; j < matrices.size(); ++j)
+  {
+    Core::LinAlg::Matrix<3, 3> stretch;
+    Core::LinAlg::Matrix<3, 3> eigenvalues;
+    matrix_3x3_polar_decomposition(
+        matrices[j], rotations[j], stretch, eigenvalues, spectral_pairs[j]);
+  }
+
+  Core::LinAlg::Matrix<3, 1> rotation_vector(Core::LinAlg::Initialization::zero);
+  Core::LinAlg::Matrix<3, 3> log_stretch(Core::LinAlg::Initialization::zero);
+  for (std::size_t j = 0; j < matrices.size(); ++j)
+  {
+    Core::LinAlg::Matrix<3, 3> relative_rotation;
+    relative_rotation.multiply_tn(rotations[base], rotations[j]);
+    rotation_vector.update(weights[j], calc_rot_vect_from_rot_matrix(relative_rotation), 1.0);
+    for (const auto& [eigenvalue, eigenvector] : spectral_pairs[j])
+      log_stretch.multiply_nt(weights[j] * std::log(eigenvalue), eigenvector, eigenvector, 1.0);
+  }
+
+  // exponential of the symmetric mean logarithmic stretch via its eigen decomposition
+  Core::LinAlg::Matrix<3, 3> eigenvalues;
+  Core::LinAlg::Matrix<3, 3> eigenvectors;
+  syev(log_stretch, eigenvalues, eigenvectors);
+  for (int i = 0; i < 3; ++i) eigenvalues(i, i) = std::exp(eigenvalues(i, i));
+  Core::LinAlg::Matrix<3, 3> scaled_eigenvectors;
+  scaled_eigenvectors.multiply(eigenvectors, eigenvalues);
+  Core::LinAlg::Matrix<3, 3> stretch;
+  stretch.multiply_nt(scaled_eigenvectors, eigenvectors);
+
+  Core::LinAlg::Matrix<3, 3> rotation;
+  rotation.multiply(rotations[base], calc_rot_matrix_from_rot_vect(rotation_vector));
+  Core::LinAlg::Matrix<3, 3> result;
+  result.multiply(rotation, stretch);
+  return result;
 }
 
 /*--------------------------------------------------------------------*

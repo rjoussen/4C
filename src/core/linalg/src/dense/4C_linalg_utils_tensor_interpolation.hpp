@@ -81,6 +81,8 @@ namespace Core::LinAlg
    * -# Satheesh et al., Structure-Preserving Invariant Interpolation Schemes for Invertible
    * Second-Order Tensors, Int J Numerical Methods Eng. 2024, 125, 10.1002/nme.7373
    *
+   * For an alternative without the matching of eigenvectors, see log_euclidean_mean().
+   *
    * @tparam loc_dim dimension of the location vectors \f$ \boldsymbol{x}_j \f$
    */
 
@@ -223,6 +225,23 @@ namespace Core::LinAlg
     /// interpolation parameters
     const ScalarInterpolationParams interp_params_;
   };
+
+  /*!
+   * @brief Log-Euclidean weighted mean of 3x3 matrices T_j = R_j U_j
+   *
+   * Rotation vectors of R_j (relative to the rotation of the matrix with the largest weight) and
+   * log(U_j) are averaged and mapped back by the exponentials (Arsigny et al. 2006). Unlike
+   * SecondOrderTensorInterpolator, no eigenvectors are matched, which is ill-posed for nearly
+   * isotropic stretches (matched eigenvectors may turn by 90 degrees, e.g., out of the plane in
+   * plane strain). The determinant is the weighted geometric mean, but the anisotropy of strongly
+   * differently oriented matrices is not preserved (see Satheesh et al.).
+   *
+   * @param[in]  matrices  3x3 matrices with positive determinant
+   * @param[in]  weights  weights of the matrices, summing to one (negative ones extrapolate)
+   * @returns weighted mean 3x3 matrix
+   */
+  Core::LinAlg::Matrix<3, 3> log_euclidean_mean(
+      const std::vector<Core::LinAlg::Matrix<3, 3>>& matrices, const std::vector<double>& weights);
 
   /*!
    * @brief Perform polar decomposition \f$ \boldsymbol{T} = \boldsymbol{R} \boldsymbol{U} \f$ of

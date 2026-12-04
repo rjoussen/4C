@@ -575,6 +575,39 @@ namespace
     }
   }
 
+  //! T = R_z(angle) diag(stretches): rotations about a common axis and stretches with common
+  //! eigenvectors commute, so their log-Euclidean interpolation is exact for linear angles and
+  //! logarithmic stretches
+  Core::LinAlg::Matrix<3, 3> rotated_stretch(
+      const double angle, const std::array<double, 3>& stretches)
+  {
+    Core::LinAlg::Matrix<3, 1> rotation_vector(Core::LinAlg::Initialization::zero);
+    rotation_vector(2) = angle;
+    Core::LinAlg::Matrix<3, 3> U(Core::LinAlg::Initialization::zero);
+    for (int i = 0; i < 3; ++i) U(i, i) = stretches[i];
+    Core::LinAlg::Matrix<3, 3> T;
+    T.multiply(Core::LinAlg::calc_rot_matrix_from_rot_vect(rotation_vector), U);
+    return T;
+  }
+
+  TEST(LinalgTensorInterpolationTest, LogEuclideanWeightedMeanReproducesLinearFields)
+  {
+    // angle and logarithmic stretches linear in x, with eigenvalues crossing at x = 0.4
+    const auto tensor_at = [](const double x)
+    {
+      return rotated_stretch(
+          0.4 * x - 0.1, {std::exp(0.3 * x - 0.1), std::exp(-0.2 * x + 0.1), 1.0});
+    };
+
+    // interpolation to x = 0.7 and extrapolation to x = 1.5
+    FOUR_C_EXPECT_NEAR(
+        Core::LinAlg::log_euclidean_mean({tensor_at(0.0), tensor_at(1.0)}, {0.3, 0.7}),
+        tensor_at(0.7), 1.0e-12);
+    FOUR_C_EXPECT_NEAR(
+        Core::LinAlg::log_euclidean_mean({tensor_at(0.0), tensor_at(1.0)}, {-0.5, 1.5}),
+        tensor_at(1.5), 1.0e-12);
+  }
+
 }  // namespace
 
 FOUR_C_NAMESPACE_CLOSE
