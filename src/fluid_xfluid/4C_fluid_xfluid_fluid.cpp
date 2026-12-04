@@ -40,8 +40,8 @@ FLD::XFluidFluid::XFluidFluid(const std::shared_ptr<FLD::FluidImplicitTimeInt>& 
     : XFluid(xfluiddis, embedded_fluid->discretization(), nullptr, solver, params,
           xfluiddis->writer(), ale_xfluid),
       embedded_fluid_(embedded_fluid),
-      projector_(std::make_shared<XFEM::MeshProjector>(
-          embedded_fluid_->discretization(), discret_, *params_)),
+      projector_(
+          std::make_shared<XFEM::MeshProjector>(embedded_fluid_->discretization(), discret_)),
       ale_embfluid_(ale_fluid),
       cond_name_("XFEMSurfFluidFluid")
 {
@@ -634,7 +634,7 @@ void FLD::XFluidFluid::update_monolithic_fluid_solution(
 void FLD::XFluidFluid::interpolate_embedded_state_vectors()
 {
   XFEM::MeshProjector embedded_projector(
-      embedded_fluid_->discretization(), embedded_fluid_->discretization(), *params_);
+      embedded_fluid_->discretization(), embedded_fluid_->discretization());
   std::vector<std::shared_ptr<Core::LinAlg::Vector<double>>> newRowStateVectors;
 
   newRowStateVectors.push_back(embedded_fluid_->write_access_velnp());

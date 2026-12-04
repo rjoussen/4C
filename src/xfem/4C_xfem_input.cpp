@@ -97,9 +97,6 @@ std::vector<Core::IO::InputSpec> XFEM::valid_parameters()
               {.description = "switch on/off for relaxing Ale in monolithic fluid-fluid-fsi",
                   .default_value = true}),
 
-          parameter<double>("XFLUIDFLUID_SEARCHRADIUS",
-              {.description = "Radius of the search tree", .default_value = 1.0}),
-
           // xfluidfluid-fsi-monolithic approach
           deprecated_selection<MonolithicXffsiApproach>("MONOLITHIC_XFFSI_APPROACH",
               {
