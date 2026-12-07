@@ -21,6 +21,11 @@ FOUR_C_NAMESPACE_OPEN
 
 namespace Core::FE
 {
+  //! 2D and 3D Lagrange cell types without the mixed-order quad6, hex16 and hex18
+  using LagrangeCellTypes = CelltypeSequence<CellType::hex8, CellType::hex20, CellType::hex27,
+      CellType::tet4, CellType::tet10, CellType::wedge6, CellType::wedge15, CellType::pyramid5,
+      CellType::quad4, CellType::quad8, CellType::quad9, CellType::tri3, CellType::tri6>;
+
   /*!
    * @brief calculate and return the value of the quantity at position xi based on the
    * quantity node vector

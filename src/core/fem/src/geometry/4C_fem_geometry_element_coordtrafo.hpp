@@ -11,9 +11,18 @@
 
 #include "4C_config.hpp"
 
+#include "4C_fem_general_cell_type_traits.hpp"
 #include "4C_fem_general_utils_fem_shapefunctions.hpp"
+#include "4C_fem_general_utils_interpolation.hpp"
+#include "4C_fem_general_utils_local_connectivity_matrices.hpp"
 #include "4C_fem_geometry_intersection_math.hpp"
 #include "4C_linalg_gauss.hpp"
+#include "4C_utils_local_newton.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <optional>
+#include <tuple>
 
 FOUR_C_NAMESPACE_OPEN
 
@@ -113,694 +122,139 @@ namespace Core::Geo
   }
 
   /*!
-  \brief computes starting value for current to volume element computation
-  \param xsi                 (in)   starting vector
-  \param distype               (in)   shape of the element
-  \return  true if point lies in the element, false otherwise
-  */
-  template <FE::CellType distype, class V>
-  static inline void starting_value_current_to_element_coords(V& xsi)
+   * @brief Distance outside of the parameter space of a cell type, in parameter coordinates
+   *
+   * @param xi Position in parameter space coordinates
+   * @param celltype Cell type
+   * @return The distance, zero or negative inside
+   */
+  template <class V>
+  double parameter_space_violation(const V& xi, const FE::CellType celltype)
   {
-    switch (distype)
+    switch (celltype)
     {
-      case FE::CellType::hex8:
-      case FE::CellType::hex20:
-      case FE::CellType::hex27:
-      {
-        xsi.clear();
-        break;
-      }
-      case FE::CellType::tet4:
-      case FE::CellType::tet10:
-      {
-        xsi.put_scalar(0.3);
-        break;
-      }
+      case FE::CellType::line2:
+      case FE::CellType::line3:
+        return std::abs(xi(0)) - 1.0;
       case FE::CellType::quad4:
       case FE::CellType::quad8:
       case FE::CellType::quad9:
-      {
-        xsi.clear();
-        break;
-      }
+        return std::max(std::abs(xi(0)), std::abs(xi(1))) - 1.0;
       case FE::CellType::tri3:
       case FE::CellType::tri6:
-      {
-        xsi.put_scalar(0.3);
-        break;
-      }
-      case FE::CellType::line2:
-      case FE::CellType::line3:
-      {
-        xsi.clear();
-        break;
-      }
-      case FE::CellType::wedge6:
-      case FE::CellType::wedge15:
-      case FE::CellType::pyramid5:
-      {
-        xsi.clear();
-        break;
-      }
-      default:
-        FOUR_C_THROW("distype not yet implemented");
-        break;
-    }
-    return;
-  }
-
-  /*!
-  \brief computes starting value for current to volume element computation with a fast guess
-  \param xyze                 (in)        : nodal positions of element
-  \param x                    (in)        : position in physical coordinates (x, y, z)
-  \param xsi                  (out)       : initial guess for xsi
-  \param distype              (in)        : shape of the element
-  \return  true if point lies in the element, false otherwise (ATTENTION: this is just an
-  approximation and can be incorrect)
-  */
-  template <FE::CellType distype, class M1, class V3>
-  static inline bool fast_initial_guess(const M1& xyze,  ///< nodal position array
-      const V3& x,                                       ///< (x,y,z)
-      Core::LinAlg::Matrix<3, 1>& xsi)                   ///< initial guess for xsi
-  {
-    switch (distype)
-    {
+        return std::max({-xi(0), -xi(1), xi(0) + xi(1) - 1.0});
       case FE::CellType::hex8:
       case FE::CellType::hex20:
       case FE::CellType::hex27:
-      {
-        // split hex element into 5 tetrahedra in order to obtain a good initial guess
-        static Core::LinAlg::Matrix<4, 4> A_tet;
-        static Core::LinAlg::Matrix<4, 1> b_tet;
-        static Core::LinAlg::Matrix<4, 1> x_tet;
-
-
-        // first tet 1 3 4 6 + fourth row filled with ones
-        A_tet(0, 0) = xyze(0, 1);
-        A_tet(1, 0) = xyze(1, 1);
-        A_tet(2, 0) = xyze(2, 1);
-        A_tet(3, 0) = 1.0;
-
-        A_tet(0, 1) = xyze(0, 3);
-        A_tet(1, 1) = xyze(1, 3);
-        A_tet(2, 1) = xyze(2, 3);
-        A_tet(3, 1) = 1.0;
-
-        A_tet(0, 2) = xyze(0, 4);
-        A_tet(1, 2) = xyze(1, 4);
-        A_tet(2, 2) = xyze(2, 4);
-        A_tet(3, 2) = 1.0;
-
-        A_tet(0, 3) = xyze(0, 6);
-        A_tet(1, 3) = xyze(1, 6);
-        A_tet(2, 3) = xyze(2, 6);
-        A_tet(3, 3) = 1.0;
-
-        // same rhs for all tets
-        b_tet(0) = x(0);
-        b_tet(1) = x(1);
-        b_tet(2) = x(2);
-        b_tet(3) = 1.0;
-
-        double det = Core::LinAlg::gauss_elimination<true, 4>(A_tet, b_tet, x_tet);
-        if (fabs(det) < 1E-14) FOUR_C_THROW("determinant is near zero {}", det);
-
-        bool inside = true;
-        for (int i = 0; i < 4; ++i)
-        {
-          if (std::min(x_tet(i), 1.0 - x_tet(i)) < -TOL7)
-          {
-            inside = false;
-            break;
-          }
-        }
-
-        // if inside: map xsi of tet into xsi of hex and leave
-        if (inside)
-        {
-          xsi(0) = 1.0 - 2 * (x_tet(1) + x_tet(2));
-          xsi(1) = -1.0 + 2 * (x_tet(1) + x_tet(3));
-          xsi(2) = -1.0 + 2 * (x_tet(2) + x_tet(3));
-          return inside;
-        }
-
-
-        // second tet 0 1 3 4 + fourth row filled with ones
-        A_tet(0, 0) = xyze(0, 0);
-        A_tet(1, 0) = xyze(1, 0);
-        A_tet(2, 0) = xyze(2, 0);
-        A_tet(3, 0) = 1.0;
-
-        A_tet(0, 1) = xyze(0, 1);
-        A_tet(1, 1) = xyze(1, 1);
-        A_tet(2, 1) = xyze(2, 1);
-        A_tet(3, 1) = 1.0;
-
-        A_tet(0, 2) = xyze(0, 3);
-        A_tet(1, 2) = xyze(1, 3);
-        A_tet(2, 2) = xyze(2, 3);
-        A_tet(3, 2) = 1.0;
-
-        A_tet(0, 3) = xyze(0, 4);
-        A_tet(1, 3) = xyze(1, 4);
-        A_tet(2, 3) = xyze(2, 4);
-        A_tet(3, 3) = 1.0;
-
-        // same rhs for all tets
-        b_tet(0) = x(0);
-        b_tet(1) = x(1);
-        b_tet(2) = x(2);
-        b_tet(3) = 1.0;
-
-        det = Core::LinAlg::gauss_elimination<true, 4>(A_tet, b_tet, x_tet);
-        if (fabs(det) < 1E-14) FOUR_C_THROW("determinant is near zero {}", det);
-
-        inside = true;
-        for (int i = 0; i < 4; ++i)
-        {
-          if (std::min(x_tet(i), 1.0 - x_tet(i)) < -TOL7)
-          {
-            inside = false;
-            break;
-          }
-        }
-
-        // if inside: map xsi of tet into xsi of hex and leave
-        if (inside)
-        {
-          xsi(0) = -1.0 + 2 * x_tet(1);
-          xsi(1) = -1.0 + 2 * x_tet(2);
-          xsi(2) = -1.0 + 2 * x_tet(3);
-          return inside;
-        }
-
-
-        // third tet 2 3 1 6 + fourth row filled with ones
-        A_tet(0, 0) = xyze(0, 2);
-        A_tet(1, 0) = xyze(1, 2);
-        A_tet(2, 0) = xyze(2, 2);
-        A_tet(3, 0) = 1.0;
-
-        A_tet(0, 1) = xyze(0, 3);
-        A_tet(1, 1) = xyze(1, 3);
-        A_tet(2, 1) = xyze(2, 3);
-        A_tet(3, 1) = 1.0;
-
-        A_tet(0, 2) = xyze(0, 1);
-        A_tet(1, 2) = xyze(1, 1);
-        A_tet(2, 2) = xyze(2, 1);
-        A_tet(3, 2) = 1.0;
-
-        A_tet(0, 3) = xyze(0, 6);
-        A_tet(1, 3) = xyze(1, 6);
-        A_tet(2, 3) = xyze(2, 6);
-        A_tet(3, 3) = 1.0;
-
-        // same rhs for all tets
-        b_tet(0) = x(0);
-        b_tet(1) = x(1);
-        b_tet(2) = x(2);
-        b_tet(3) = 1.0;
-
-        det = Core::LinAlg::gauss_elimination<true, 4>(A_tet, b_tet, x_tet);
-        if (fabs(det) < 1E-14) FOUR_C_THROW("determinant is near zero {}", det);
-
-        inside = true;
-        for (int i = 0; i < 4; ++i)
-        {
-          if (std::min(x_tet(i), 1.0 - x_tet(i)) < -TOL7)
-          {
-            inside = false;
-            break;
-          }
-        }
-
-        // if inside: map xsi of tet into xsi of hex and leave
-        if (inside)
-        {
-          xsi(0) = 1.0 - 2 * x_tet(1);
-          xsi(1) = 1.0 - 2 * x_tet(2);
-          xsi(2) = -1.0 + 2 * x_tet(3);
-          return inside;
-        }
-
-
-        // fourth tet 5 4 6 1 + fourth row filled with ones
-        A_tet(0, 0) = xyze(0, 5);
-        A_tet(1, 0) = xyze(1, 5);
-        A_tet(2, 0) = xyze(2, 5);
-        A_tet(3, 0) = 1.0;
-
-        A_tet(0, 1) = xyze(0, 4);
-        A_tet(1, 1) = xyze(1, 4);
-        A_tet(2, 1) = xyze(2, 4);
-        A_tet(3, 1) = 1.0;
-
-        A_tet(0, 2) = xyze(0, 6);
-        A_tet(1, 2) = xyze(1, 6);
-        A_tet(2, 2) = xyze(2, 6);
-        A_tet(3, 2) = 1.0;
-
-        A_tet(0, 3) = xyze(0, 1);
-        A_tet(1, 3) = xyze(1, 1);
-        A_tet(2, 3) = xyze(2, 1);
-        A_tet(3, 3) = 1.0;
-
-        // same rhs for all tets
-        b_tet(0) = x(0);
-        b_tet(1) = x(1);
-        b_tet(2) = x(2);
-        b_tet(3) = 1.0;
-
-        det = Core::LinAlg::gauss_elimination<true, 4>(A_tet, b_tet, x_tet);
-        if (fabs(det) < 1E-14) FOUR_C_THROW("determinant is near zero {}", det);
-
-        inside = true;
-        for (int i = 0; i < 4; ++i)
-        {
-          if (std::min(x_tet(i), 1.0 - x_tet(i)) < -TOL7)
-          {
-            inside = false;
-            break;
-          }
-        }
-
-        // if inside: map xsi of tet into xsi of hex and leave
-        if (inside)
-        {
-          xsi(0) = 1.0 - 2 * x_tet(1);
-          xsi(1) = -1.0 + 2 * x_tet(2);
-          xsi(2) = 1.0 - 2 * x_tet(3);
-          return inside;
-        }
-
-
-        // fifth tet 7 6 4 3 + fourth row filled with ones
-        A_tet(0, 0) = xyze(0, 7);
-        A_tet(1, 0) = xyze(1, 7);
-        A_tet(2, 0) = xyze(2, 7);
-        A_tet(3, 0) = 1.0;
-
-        A_tet(0, 1) = xyze(0, 6);
-        A_tet(1, 1) = xyze(1, 6);
-        A_tet(2, 1) = xyze(2, 6);
-        A_tet(3, 1) = 1.0;
-
-        A_tet(0, 2) = xyze(0, 4);
-        A_tet(1, 2) = xyze(1, 4);
-        A_tet(2, 2) = xyze(2, 4);
-        A_tet(3, 2) = 1.0;
-
-        A_tet(0, 3) = xyze(0, 3);
-        A_tet(1, 3) = xyze(1, 3);
-        A_tet(2, 3) = xyze(2, 3);
-        A_tet(3, 3) = 1.0;
-
-        // same rhs for all tets
-        b_tet(0) = x(0);
-        b_tet(1) = x(1);
-        b_tet(2) = x(2);
-        b_tet(3) = 1.0;
-
-        det = Core::LinAlg::gauss_elimination<true, 4>(A_tet, b_tet, x_tet);
-        if (fabs(det) < 1E-14) FOUR_C_THROW("determinant is near zero {}", det);
-
-        inside = true;
-        for (int i = 0; i < 4; ++i)
-        {
-          if (std::min(x_tet(i), 1.0 - x_tet(i)) < -TOL7)
-          {
-            inside = false;
-            break;
-          }
-        }
-
-        // if inside: map xsi of tet into xsi of hex and leave
-        if (inside)
-        {
-          xsi(0) = -1.0 + 2 * x_tet(1);
-          xsi(1) = 1.0 - 2 * x_tet(2);
-          xsi(2) = 1.0 - 2 * x_tet(3);
-          return inside;
-        }
-
-        // NOTE: showing up here is equivalent to x being outside the 5 tetrahedrons
-        // which is not necessarily identical to being outside the hex element
-        return false;
-        break;
-      }
+        return std::max({std::abs(xi(0)), std::abs(xi(1)), std::abs(xi(2))}) - 1.0;
       case FE::CellType::tet4:
       case FE::CellType::tet10:
-      {
-        FOUR_C_THROW("no fast initial guess implemented");
-        break;
-      }
-      case FE::CellType::quad4:
-      case FE::CellType::quad8:
-      case FE::CellType::quad9:
-      {
-        FOUR_C_THROW("no fast initial guess implemented");
-        break;
-      }
-      case FE::CellType::tri3:
-      case FE::CellType::tri6:
-      {
-        FOUR_C_THROW("no fast initial guess implemented");
-        break;
-      }
-      case FE::CellType::line2:
-      case FE::CellType::line3:
-      {
-        FOUR_C_THROW("no fast initial guess implemented");
-        break;
-      }
+        return std::max({-xi(0), -xi(1), -xi(2), xi(0) + xi(1) + xi(2) - 1.0});
       case FE::CellType::wedge6:
       case FE::CellType::wedge15:
+        return std::max({-xi(0), -xi(1), xi(0) + xi(1) - 1.0, std::abs(xi(2)) - 1.0});
       case FE::CellType::pyramid5:
-      {
-        FOUR_C_THROW("no fast initial guess implemented");
-        break;
-      }
+        return std::max({std::abs(xi(0)) - (1.0 - xi(2)), std::abs(xi(1)) - (1.0 - xi(2)), -xi(2),
+            xi(2) - 1.0});
       default:
-        FOUR_C_THROW("distype not yet implemented");
-        break;
+        FOUR_C_THROW("The parameter space violation is not implemented for cell type {}.",
+            Core::FE::cell_type_to_string(celltype));
     }
-    return false;
   }
 
-
   /*!
-  \brief checks if a position in element coordinates lies within a certain Element parameter space
-  \param eleCoord              (in)   node in element coordinates (r,s,t)
-  \param distype               (in)   shape of the element
-  \return  true if point lies in the element, false otherwise
-  */
+   * @brief Whether a position lies within the parameter space of a cell type, up to a tolerance
+   *
+   * @param eleCoord Position in parameter space coordinates
+   * @param distype Cell type
+   * @return Whether the position lies inside
+   */
   template <class V>
   bool check_position_within_element_parameter_space(const V& eleCoord, const FE::CellType distype)
   {
-    switch (distype)
-    {
-      case FE::CellType::hex8:
-      case FE::CellType::hex20:
-      case FE::CellType::hex27:
-      case FE::CellType::quad4:
-      case FE::CellType::quad8:
-      case FE::CellType::quad9:
-      case FE::CellType::line2:
-      case FE::CellType::line3:
-      {
-        for (int i = 0; i < Core::FE::get_dimension(distype); i++)
-          if (eleCoord(i) > (1.0 + Core::Geo::TOL7) || eleCoord(i) < (-1) * (1.0 + Core::Geo::TOL7))
-            return false;
-
-        break;
-      }
-      case FE::CellType::tri3:
-      case FE::CellType::tri6:
-      {
-        if (eleCoord(0) > (1.0 + Core::Geo::TOL7) ||
-            eleCoord(0) < (-1) * Core::Geo::TOL7)  // r = 0 ... 1
-          return false;
-        if (eleCoord(1) > (1.0 - eleCoord(0) + 2 * Core::Geo::TOL7) ||
-            eleCoord(1) < (-1) * Core::Geo::TOL7)  // s = 0 ... 1 -r
-          return false;
-        break;
-      }
-      case FE::CellType::tet4:
-      case FE::CellType::tet10:
-      {
-        if (eleCoord(0) > (1.0 + Core::Geo::TOL7) ||
-            eleCoord(0) < (-1) * Core::Geo::TOL7)  // r = 0 ... 1
-          return false;
-        if (eleCoord(1) > (1.0 + Core::Geo::TOL7) ||
-            eleCoord(1) < (-1) * Core::Geo::TOL7)  // s = 0 ... 1
-          return false;
-        if (eleCoord(2) > (1.0 - eleCoord(0) - eleCoord(1) + 3 * Core::Geo::TOL7) ||
-            eleCoord(2) < (-1) * Core::Geo::TOL7)  // t = 0 ... 1 - r -s
-          return false;                            // TODO check tolerance
-        break;
-      }
-      case FE::CellType::wedge6:
-      case FE::CellType::wedge15:
-        if (eleCoord(0) > (1.0 + Core::Geo::TOL7) ||
-            eleCoord(0) < (-1) * Core::Geo::TOL7)  // r = 0 ... 1
-          return false;
-        if (eleCoord(1) > (1.0 - eleCoord(0) + 2 * Core::Geo::TOL7) ||
-            eleCoord(1) < (-1) * Core::Geo::TOL7)  // s = 0 ... 1 -r
-          return false;
-        if (eleCoord(2) > (1.0 + Core::Geo::TOL7) || eleCoord(2) < (-1) * (1.0 + Core::Geo::TOL7))
-          return false;
-        break;
-      case FE::CellType::pyramid5:
-        if (eleCoord(2) > (1.0 + Core::Geo::TOL7) ||
-            eleCoord(0) < (-1) * Core::Geo::TOL7)  // t = 0 ... 1
-          return false;
-        if (eleCoord(0) > (1.0 - eleCoord(2) + Core::Geo::TOL7) ||
-            eleCoord(0) < (-1.0 + eleCoord(2) - Core::Geo::TOL7))  // r
-          return false;
-        if (eleCoord(1) > (1.0 - eleCoord(2) + Core::Geo::TOL7) ||
-            eleCoord(1) < (-1.0 + eleCoord(2) - Core::Geo::TOL7))  // s
-          return false;
-        break;
-      default:
-        FOUR_C_THROW("distype not yet implemented");
-        break;
-    }
-    return true;
+    return parameter_space_violation(eleCoord, distype) <= Core::Geo::TOL7;
   }
 
   /*!
-  \brief updates the system matrix at the corresponding element coordinates for the
-         computation if a node in current coordinates lies within an element
-
-  \tparam dim   dimension of the problem
-
-  */
-  template <FE::CellType distype, int dim, class M1, class V, class M2>
-  static inline void update_a_for_new(M1& A,  ///< system matrix
-      const V& xsi,                           ///< vector of element coordinates
-      const M2& xyze                          ///< nodal position array (3,numNodes)
-  )
-  {
-    const int numNodes = Core::FE::num_nodes(distype);
-    static Core::LinAlg::Matrix<dim, numNodes> deriv1;
-    Core::FE::shape_function_deriv1<distype>(xsi, deriv1);
-
-    A.clear();
-    for (int isd = 0; isd < 3; ++isd)
-      for (int jsd = 0; jsd < dim; ++jsd)
-        for (int inode = 0; inode < numNodes; ++inode)
-          A(isd, jsd) += xyze(isd, inode) * deriv1(jsd, inode);
-  }
-
-  /*!
-  \brief updates the rhs at the corresponding element coordinates for the
-         computation whether a node in current coordinates lies within an element
-
-  */
-  template <FE::CellType distype,  ///< shape of the element
-      int dim, class V1, class V2, class V3, class M1>
-  static inline void update_rhs_for_new(V1& b,  ///< right-hand-sid
-      const V2& xsi,                            ///< vector of element coordinates
-      const V3& x,                              ///< node in physical coordinates (x,y,z)
-      const M1& xyze  ///< nodal coordinates of an element with shape DISTYPE
-  )
-  {
-    const int numNodes = Core::FE::num_nodes(distype);
-    static Core::LinAlg::Matrix<numNodes, 1> funct;
-    funct.clear();
-    Core::FE::shape_function<distype>(xsi, funct);
-
-    for (int isd = 0; isd < 3; ++isd)
-    {
-      b(isd) = x(isd);
-      for (int inode = 0; inode < numNodes; ++inode) b(isd) -= xyze(isd, inode) * funct(inode);
-    }
-  }
-
-  /*!
-  \brief transforms a point in current coordinates to a point
-         in element coordinates with respect to a given element
-         The nonlinear system of equation is solved with help of the Newton-method.
-         Fast templated version
-
-  \param xyze                 (in)        : element nodal positions (3,numnode)
-  \param x                    (in)        : node in current coordinates \f$(x, y, z)\f$
-  \param xsi                  (inout)     : node in element coordinates
-  \param fastinitguess        (in)        : if true, fast (but approximate) initial guess is used
-  */
-  template <FE::CellType distype, class M1, class V3>
-  static inline bool current_to_volume_element_coordinates_t(
-      const M1& xyze,                   ///< nodal position array
-      const V3& x,                      ///< (x,y,z)
-      Core::LinAlg::Matrix<3, 1>& xsi,  ///< (r,s,t)
-      bool fastinitguess)               ///< enhanced initial guess
-  {
-    // REMARK: This function seemed to deliver wrong results!
-    // It seems that some matrices (especially dx) were not cleared at the beginning!
-    // we fixed this at 11.09.2012
-    // if you want to use this function you can remove the FOUR_C_THROW, but please check carefully
-    // if it works properly REMARK: tested this method for quite a while and seems to be fine now
-    // (28.11.2012 ghamm)
-    //  FOUR_C_THROW("This function seems to deliver wrong results! Check carefully before use or
-    //  use a different function, e.g. Core::Cut::Position");
-    // REMARK: Added a scaling of the function -> biggest entry is 1 and thus this function should
-    // work for elements far away from the origin as well. (27.07.2015 winter & seitz)
-
-    // number space dimensions for element
-    const size_t dim = Core::FE::dim<distype>;
-
-    // number of nodes of element
-    const size_t nen = Core::FE::num_nodes(distype);
-    bool nodeWithinElement = true;
-    const int maxiter = 20;  // 40;
-    double residual = 1.0;
-
-    static Core::LinAlg::Matrix<3, 3> A;
-    static Core::LinAlg::Matrix<3, 1> b;
-    static Core::LinAlg::Matrix<3, 1> dx;
-
-    A.clear();
-    b.clear();
-    dx.clear();
-
-    // initial guess
-    if (fastinitguess == false)
-    {
-      starting_value_current_to_element_coords<distype>(xsi);
-    }
-    else
-    {
-      // either get good initial guess and continue or
-      // leave here when outside (which is just an approximation and can be incorrect)
-      nodeWithinElement = fast_initial_guess<distype>(xyze, x, xsi);
-      if (nodeWithinElement == false) return nodeWithinElement;
-    }
-
-    // Scale the problem before attempting Newton iteration.
-    //  This is necessary if elements are "far" away from the origin.
-    // Eq that is solved:
-    //  (x_GP  - N(xi) * xyze )*Row_Scaling = 0
-
-    // Row_Scaling is a diagonal scaling matrix to transform the system
-    //   to scale each row to [-1,1]
-
-    //               |s_1  0   0 |
-    // Row_Scaling = | 0  s_2  0 |
-    //               | 0   0  s_3|
-
-    Core::LinAlg::Matrix<3, 1> scale_vector;
-    for (int i = 0; i < (int)nen; ++i)
-      for (int j = 0; j < (int)dim; ++j)
-        scale_vector(j) = std::max(scale_vector(j), fabs(xyze(j, i)));
-
-    V3 x_scaled(x);
-    M1 xyze_scaled(xyze);
-
-    for (int j = 0; j < (int)dim; ++j)
-    {
-      scale_vector(j) = 1 / scale_vector(j);
-      for (int i = 0; i < (int)nen; ++i)
-      {
-        xyze_scaled(j, i) *= scale_vector(j);
-      }
-      x_scaled(j) *= scale_vector(j);
-    }
-
-    update_rhs_for_new<distype, dim>(b, xsi, x_scaled, xyze_scaled);
-
-    int iter = 0;
-    while (residual > Core::Geo::TOL14)
-    {
-      update_a_for_new<distype, dim>(A, xsi, xyze_scaled);
-
-      double det = Core::LinAlg::gauss_elimination<true, 3>(A, b, dx);
-
-      if (fabs(det) < Core::Geo::TOL14)
-      {
-        FOUR_C_THROW("determinant is near zero {}", det);
-      }
-
-      xsi += dx;
-      update_rhs_for_new<distype, dim>(b, xsi, x_scaled, xyze_scaled);
-
-      residual = b.norm2();
-      iter++;
-
-      if (iter >= maxiter || xsi.norm1() > Core::Geo::TOLPLUS8)
-      {
-        nodeWithinElement = false;
-        break;
-      }
-    }
-
-    // final check whether node is within element
-    if (nodeWithinElement == true)
-      nodeWithinElement = check_position_within_element_parameter_space(xsi, distype);
-
-    return nodeWithinElement;
-  }
-
-
-
-  /*! \brief computes element coordinates of point x within element
+   * @brief Element coordinates of a point in an element of the dimension of the space
    *
-   *  \param distype              (in)        : shape of the element
-   *  \param xyze                 (in)        : nodal positions of element
-   *  \param x                    (in)        : position in physical coordinates (x, y, z)
-   *  \param xsi                  (out)       : element coordinates xsi
-   *  \param fastinitguess        (in)        : if true, approximate xsi first (default: false)
-   *  \return  true if point lies in the element, false otherwise
+   * Newton's method from the element center. Nodes are taken relative to the first node and scaled
+   * by the element size, so the tolerance is relative, also far away from the origin. Whether the
+   * point lies inside follows from parameter_space_violation().
    *
-   *  \note If \c fastinitguess == TRUE this is just an approximation and can be incorrect */
+   * @param xyze Nodal positions (at least dimension x number of nodes)
+   * @param x Position in current coordinates
+   * @return Element coordinates, std::nullopt if Newton did not converge (e.g., where the map
+   * folds outside of the element)
+   */
+  template <FE::CellType celltype, class M1, class V3>
+  [[nodiscard]] std::optional<Core::LinAlg::Matrix<Core::FE::dim<celltype>, 1>>
+  current_to_volume_element_coordinates(const M1& xyze, const V3& x)
+  {
+    constexpr int dim = Core::FE::dim<celltype>;
+    constexpr int num_nodes = Core::FE::num_nodes(celltype);
+    constexpr double tolerance = 1.0e-12;
+    constexpr unsigned max_iterations = 20;
+
+    double size = 0.0;
+    for (int i = 1; i < num_nodes; ++i)
+    {
+      double squared_distance = 0.0;
+      for (int d = 0; d < dim; ++d) squared_distance += std::pow(xyze(d, i) - xyze(d, 0), 2);
+      size = std::max(size, std::sqrt(squared_distance));
+    }
+
+    Core::LinAlg::Matrix<dim, num_nodes> xyze_scaled;
+    Core::LinAlg::Matrix<dim, 1> x_scaled;
+    for (int d = 0; d < dim; ++d)
+    {
+      for (int i = 0; i < num_nodes; ++i) xyze_scaled(d, i) = (xyze(d, i) - xyze(d, 0)) / size;
+      x_scaled(d) = (x(d) - xyze(d, 0)) / size;
+    }
+
+    const auto residuum_and_jacobian = [&](const Core::LinAlg::Matrix<dim, 1>& xi)
+    {
+      Core::LinAlg::Matrix<num_nodes, 1> shape_functions;
+      Core::FE::shape_function<celltype>(xi, shape_functions);
+      Core::LinAlg::Matrix<dim, num_nodes> derivatives;
+      Core::FE::shape_function_deriv1<celltype>(xi, derivatives);
+
+      Core::LinAlg::Matrix<dim, 1> residuum;
+      residuum.multiply(xyze_scaled, shape_functions);
+      residuum.update(-1.0, x_scaled, 1.0);
+      Core::LinAlg::Matrix<dim, dim> jacobian;
+      jacobian.multiply_nt(xyze_scaled, derivatives);
+      return std::make_tuple(residuum, jacobian);
+    };
+
+    const auto result = Core::Utils::solve_local_newton_with_status(residuum_and_jacobian,
+        Core::FE::get_local_center_position<dim>(celltype), tolerance, max_iterations);
+    if (!result.is_converged) return std::nullopt;
+    return result.x;
+  }
+
+  /*!
+   * @brief Element coordinates of a point in an element of the dimension of the space
+   *
+   * @param celltype Cell type of the element
+   * @param xyze Nodal positions (at least dimension x number of nodes)
+   * @param x Position in current coordinates
+   * @return Element coordinates (zero beyond the element dimension), std::nullopt if Newton did
+   * not converge
+   */
   template <class M1, class V3>
-  bool current_to_volume_element_coordinates(const FE::CellType distype, const M1& xyze,
-      const V3& x, Core::LinAlg::Matrix<3, 1>& xsi, bool fastinitguess = false)
+  [[nodiscard]] std::optional<Core::LinAlg::Matrix<3, 1>> current_to_volume_element_coordinates(
+      const FE::CellType celltype, const M1& xyze, const V3& x)
   {
-    bool nodeWithinElement = false;
-
-    switch (distype)
-    {
-      case FE::CellType::hex8:
-        nodeWithinElement = current_to_volume_element_coordinates_t<FE::CellType::hex8>(
-            xyze, x, xsi, fastinitguess);
-        break;
-      case FE::CellType::hex20:
-        nodeWithinElement = current_to_volume_element_coordinates_t<FE::CellType::hex20>(
-            xyze, x, xsi, fastinitguess);
-        break;
-      case FE::CellType::hex27:
-        nodeWithinElement = current_to_volume_element_coordinates_t<FE::CellType::hex27>(
-            xyze, x, xsi, fastinitguess);
-        break;
-      case FE::CellType::tet4:
-        nodeWithinElement = current_to_volume_element_coordinates_t<FE::CellType::tet4>(
-            xyze, x, xsi, fastinitguess);
-        break;
-      case FE::CellType::tet10:
-        nodeWithinElement = current_to_volume_element_coordinates_t<FE::CellType::tet10>(
-            xyze, x, xsi, fastinitguess);
-        break;
-      case FE::CellType::wedge6:
-        nodeWithinElement = current_to_volume_element_coordinates_t<FE::CellType::wedge6>(
-            xyze, x, xsi, fastinitguess);
-        break;
-      case FE::CellType::wedge15:
-        nodeWithinElement = current_to_volume_element_coordinates_t<FE::CellType::wedge15>(
-            xyze, x, xsi, fastinitguess);
-        break;
-      case FE::CellType::pyramid5:
-        nodeWithinElement = current_to_volume_element_coordinates_t<FE::CellType::pyramid5>(
-            xyze, x, xsi, fastinitguess);
-        break;
-      default:
-        std::cout << Core::FE::cell_type_to_string(distype) << std::endl;
-        FOUR_C_THROW("add your 3D distype to this switch!");
-        nodeWithinElement = false;
-        break;
-    }
-
-    return nodeWithinElement;
+    return Core::FE::cell_type_switch<Core::FE::LagrangeCellTypes>(celltype,
+        [&](auto celltype_t) -> std::optional<Core::LinAlg::Matrix<3, 1>>
+        {
+          const auto xi = current_to_volume_element_coordinates<celltype_t()>(xyze, x);
+          if (!xi) return std::nullopt;
+          Core::LinAlg::Matrix<3, 1> xi_3d(Core::LinAlg::Initialization::zero);
+          for (unsigned d = 0; d < Core::FE::dim<celltype_t()>; ++d) xi_3d(d) = (*xi)(d);
+          return xi_3d;
+        });
   }
 
   /*!
@@ -901,7 +355,7 @@ namespace Core::Geo
   static void current_to_surface_element_coordinates_t(const M& xyze_surfaceElement,
       const Core::LinAlg::Matrix<3, 1>& physCoord, Core::LinAlg::Matrix<2, 1>& eleCoord)
   {
-    starting_value_current_to_element_coords<distype>(eleCoord);
+    eleCoord = Core::FE::get_local_center_position<2>(distype);
 
     const int maxiter = 20;
     int iter = 0;
@@ -1003,8 +457,7 @@ namespace Core::Geo
     int iter = 0;
     double residual = 1.0;
 
-    // starting value
-    starting_value_current_to_element_coords<distype>(eleCoord);
+    eleCoord = Core::FE::get_local_center_position<1>(distype);
 
     while (residual > Core::Geo::TOL13)
     {
@@ -1123,8 +576,7 @@ namespace Core::Geo
     Core::LinAlg::Matrix<numNodes, 1> funct(Core::LinAlg::Initialization::zero);
     Core::LinAlg::Matrix<numDim, numNodes> deriv1(Core::LinAlg::Initialization::zero);
 
-    // initial guess
-    starting_value_current_to_element_coords<distype>(xsi);
+    xsi = Core::FE::get_local_center_position<numDim>(distype);
 
     // update rhs b= -(x(xi)-x_point)
     Core::FE::shape_function<distype>(xsi, funct);

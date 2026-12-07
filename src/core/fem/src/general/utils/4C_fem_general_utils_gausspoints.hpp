@@ -333,12 +333,21 @@ namespace Core::FE
       }
     }
 
-    /// Project the given Gauss points in global coordinate system of the element to its local
-    /// coordinate system
+    /*!
+     * @brief Project the given Gauss points in global coordinate system of the element to its
+     * local coordinate system
+     *
+     * Throws if the local coordinates of a point cannot be computed.
+     *
+     * @param xie Nodal coordinates of the element
+     * @param intpoints Gauss points in global coordinates
+     * @param throw_if_outside Whether to throw for points outside of the element
+     * @return Gauss points in local coordinates
+     */
     template <Core::FE::CellType distype>
     static std::shared_ptr<GaussPoints> project_gauss_points_global_to_local(
         const Core::LinAlg::Matrix<Core::FE::dim<distype>, Core::FE::num_nodes(distype)>& xie,
-        GaussIntegration& intpoints, const bool& throw_error = true)
+        GaussIntegration& intpoints, const bool throw_if_outside = true)
     {
       const int nsd = Core::FE::dim<distype>;
       const int nen = Core::FE::num_nodes(distype);
@@ -347,7 +356,6 @@ namespace Core::FE
       Core::LinAlg::Matrix<nsd, nen> deriv;
 
       Core::LinAlg::Matrix<nsd, nsd> xjm;
-      Core::LinAlg::Matrix<nsd, 1> xi;
 
       std::shared_ptr<Core::FE::CollectedGaussPoints> cgp =
           std::make_shared<Core::FE::CollectedGaussPoints>(intpoints.num_points());
@@ -357,15 +365,17 @@ namespace Core::FE
       {
         Core::LinAlg::Matrix<nsd, 1> glo(iquad.point());
 
-        bool insideele = Core::Geo::current_to_volume_element_coordinates(distype, xie, glo, xi);
-        if (not insideele && throw_error)
+        const auto xi = Core::Geo::current_to_volume_element_coordinates<distype>(xie, glo);
+        if (!xi) FOUR_C_THROW("Given Gauss point could not be transformed to element coordinates.");
+        if (throw_if_outside &&
+            !Core::Geo::check_position_within_element_parameter_space(*xi, distype))
         {
           FOUR_C_THROW("Given Gauss points not inside the element?");
         }
 
         // cell shape functions and their first derivatives
-        Core::FE::shape_function<distype>(xi, funct);
-        Core::FE::shape_function_deriv1<distype>(xi, deriv);
+        Core::FE::shape_function<distype>(*xi, funct);
+        Core::FE::shape_function_deriv1<distype>(*xi, deriv);
 
         // get transposed of the jacobian matrix d x / d \xi
         // xjm(i,j) = deriv(i,k)*xyze(j,k)
@@ -373,7 +383,7 @@ namespace Core::FE
 
         double det = xjm.determinant();
 
-        cgp->append(xi, iquad.weight() / det);
+        cgp->append(*xi, iquad.weight() / det);
       }
       return cgp;
     }

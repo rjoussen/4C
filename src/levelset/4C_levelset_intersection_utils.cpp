@@ -212,14 +212,15 @@ void ScaTra::LevelSet::Intersection::add_to_boundary_int_cells_per_ele(
 
   for (int ivert = 0; ivert < numnodebc; ivert++)
   {
-    Core::LinAlg::Matrix<3, 1> lcoord;
     Core::LinAlg::Matrix<3, 1> pcoord;
     for (int ll = 0; ll < 3; ll++) pcoord(ll, 0) = coord(ll, ivert);
 
-    Core::Geo::current_to_volume_element_coordinates(distype_ele, xyze, pcoord, lcoord);
+    const auto lcoord = Core::Geo::current_to_volume_element_coordinates(distype_ele, xyze, pcoord);
+    if (!lcoord)
+      FOUR_C_THROW("A vertex of a boundary cell could not be transformed to element coordinates.");
 
     // write as 'physCoord'
-    for (int ll = 0; ll < 3; ll++) localcoord(ll, ivert) = lcoord(ll, 0);
+    for (int ll = 0; ll < 3; ll++) localcoord(ll, ivert) = (*lcoord)(ll, 0);
   }
 
   // store boundary element and sum area into surface
