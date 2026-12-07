@@ -51,45 +51,55 @@ namespace Core::Utils
     bool is_converged;
   };
 
-  /// @brief Free functions defining a Newton iterations for different scalar, vector and jacobian
+  /// @brief Free functions defining a Newton iteration for different scalar, vector and jacobian
   /// types.
+  ///
+  /// Each function updates @p x by a Newton step and returns whether the step could be computed,
+  /// i.e., false (leaving @p x unchanged) if the jacobian is singular.
   ///
   /// @note These functions are overloaded for common types. If you need to overload this function
   /// for your own types, you may do so in the same namespace that also contains your type.
   /// @{
   template <typename ScalarType>
-  void local_newton_iteration(ScalarType& x, const ScalarType residuum, const ScalarType jacobian)
+  [[nodiscard]] bool local_newton_iteration(
+      ScalarType& x, const ScalarType residuum, const ScalarType jacobian)
   {
+    if (jacobian == 0.0) return false;
     x -= residuum / jacobian;
+    return true;
   }
 
   template <unsigned n, typename ScalarType>
-  void local_newton_iteration(Core::LinAlg::Matrix<n, 1, ScalarType>& x,
+  [[nodiscard]] bool local_newton_iteration(Core::LinAlg::Matrix<n, 1, ScalarType>& x,
       const Core::LinAlg::Matrix<n, 1, ScalarType>& residuum,
       Core::LinAlg::Matrix<n, n, ScalarType>&& jacobian)
   {
     if constexpr (n < 4)
     {
+      if (jacobian.determinant() == 0.0) return false;
       jacobian.invert();
     }
     else
     {
       Core::LinAlg::FixedSizeSerialDenseSolver<n, n> serial_dense_solver;
       serial_dense_solver.set_matrix(jacobian);
-      serial_dense_solver.invert();
+      if (serial_dense_solver.invert() != 0) return false;
     }
     x.multiply_nn(-1, jacobian, residuum, 1.0);
+    return true;
   }
 
   template <typename Tensor1, typename Tensor2, typename Tensor3>
     requires(Core::LinAlg::is_tensor<Tensor1> && Core::LinAlg::is_tensor<Tensor2> &&
              Core::LinAlg::is_tensor<Tensor3>)
-  void local_newton_iteration(Tensor1& x, const Tensor2& residuum, Tensor3&& jacobian)
+  [[nodiscard]] bool local_newton_iteration(Tensor1& x, const Tensor2& residuum, Tensor3&& jacobian)
   {
+    if (Core::LinAlg::det(jacobian) == 0.0) return false;
     x -= Core::LinAlg::inv(jacobian) * residuum;
+    return true;
   }
 
-  inline void local_newton_iteration(Core::LinAlg::SerialDenseVector& x,
+  [[nodiscard]] inline bool local_newton_iteration(Core::LinAlg::SerialDenseVector& x,
       const Core::LinAlg::SerialDenseVector& residuum, Core::LinAlg::SerialDenseMatrix&& jacobian)
   {
     Core::LinAlg::SerialDenseVector dx(x.length(), true);
@@ -98,13 +108,13 @@ namespace Core::Utils
     solver.set_matrix(jacobian);
     solver.set_vectors(dx, rhs);
     solver.factor_with_equilibration(true);
-    solver.factor();
-    solver.solve();
+    if (solver.factor() != 0 || solver.solve() != 0) return false;
 
     for (int i = 0; i < x.length(); ++i)
     {
       x(i) -= dx(i);
     }
+    return true;
   }
   /// @}
 
@@ -149,7 +159,8 @@ namespace Core::Utils
    * @param tolerance The tolerance that is used for a convergence criterion.
    * @param max_iterations Maximum allowed number of newton iterations
    * @return The final Newton state. If the method did not converge within the maximum number of
-   * iterations, this is reported via LocalNewtonResult::is_converged instead of throwing.
+   * iterations or stopped at a singular jacobian, this is reported via
+   * LocalNewtonResult::is_converged instead of throwing.
    */
   template <typename ScalarType, typename VectorType, typename ResiduumAndJacobianEvaluator>
   auto solve_local_newton_with_status(ResiduumAndJacobianEvaluator residuum_and_jacobian_evaluator,
@@ -164,7 +175,12 @@ namespace Core::Utils
     unsigned iteration = 0;
     while (residuum_norm > tolerance && iteration < max_iterations)
     {
-      local_newton_iteration(x_0, residuum, std::move(jacobian));
+      if (!local_newton_iteration(x_0, residuum, std::move(jacobian)))
+      {
+        // singular jacobian: stop here; re-evaluate since the failed step may modify the jacobian
+        std::tie(residuum, jacobian) = residuum_and_jacobian_evaluator(x_0);
+        break;
+      }
 
       std::tie(residuum, jacobian) = residuum_and_jacobian_evaluator(x_0);
       residuum_norm = l2_norm(residuum);
@@ -186,8 +202,9 @@ namespace Core::Utils
    *
    * @note In order that this function works well, you may need to overload the functions
    * `ScalarType L2Norm(const VectorType&)` that computes the L2-norm of the used vector type, and
-   * `void local_newton_iteration(VectorType& x, const VectorType& residuum, JacobianType&&
-   * jacobian_of_residuum)` that does a local Newton step. For often used parameters (double,
+   * `bool local_newton_iteration(VectorType& x, const VectorType& residuum, JacobianType&&
+   * jacobian_of_residuum)` that does a local Newton step (returning false for a singular
+   * jacobian). For often used parameters (double,
    * Core::LinAlg::Matrix and FAD-types), these overloads are already implemented.
    *
    * @note The jacobian at the root is often needed to compute the linearization of the
@@ -226,10 +243,10 @@ namespace Core::Utils
    * Example 3 (Custom type double function):
    * @code
    * namespace {
-   *   void local_newton_iteration(MyVectorType& x, MyVectorType residuum, MyJacobianType
+   *   bool local_newton_iteration(MyVectorType& x, MyVectorType residuum, MyJacobianType
    * jacobian)
    *   {
-   *     // define your Newton update here
+   *     // define your Newton update here, return false if the jacobian is singular
    *   }
    *
    *   double L2Norm(const MyVectorType& x)

@@ -55,6 +55,19 @@ namespace
   }
 
 
+  TEST(CoreUtilsLocalNewtonTest, SolveLocalNewtonWithStatusStopsAtSingularJacobian)
+  {
+    // f(x) = x^2 - 1 has a singular jacobian at the initial guess x = 0
+    auto residuum_and_jacobian = [](double x) -> std::tuple<double, double>
+    { return {x * x - 1.0, 2.0 * x}; };
+
+    auto result = Core::Utils::solve_local_newton_with_status(residuum_and_jacobian, 0.0, 1e-9);
+
+    EXPECT_FALSE(result.is_converged);
+    EXPECT_EQ(result.iteration_count, 0);
+    EXPECT_EQ(result.x, 0.0);
+  }
+
   TEST(CoreUtilsLocalNewtonTest, NewtonVector)
   {
     auto residuum_and_jacobian = [](const Core::LinAlg::Matrix<2, 1>& x)
@@ -153,10 +166,12 @@ namespace
 
   CustomScalarType l2_norm(CustomVectorType x) { return CustomScalarType{std::abs(x.value_)}; }
 
-  void local_newton_iteration(
+  bool local_newton_iteration(
       CustomVectorType& x, CustomVectorType residuum, CustomJacobianType jacobian)
   {
+    if (jacobian.jacobian_ == 0.0) return false;
     x.value_ -= residuum.value_ / jacobian.jacobian_;
+    return true;
   }
 
   TEST(CoreUtilsLocalNewtonTest, NewtonCustomType)
