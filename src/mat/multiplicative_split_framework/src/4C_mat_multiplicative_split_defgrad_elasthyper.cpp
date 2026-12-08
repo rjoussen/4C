@@ -906,4 +906,22 @@ bool Mat::InelasticFactorsHandler::evaluate_output_data(
 }
 
 
+const Mat::Trait::Plastic& Mat::MultiplicativeSplitDefgradElastHyper::plastic_factor() const
+{
+  const Trait::Plastic* plastic_factor = nullptr;
+  for (const auto& [source, factor] : inelastic_->fac_def_grad_in())
+  {
+    if (const auto* plastic = dynamic_cast<const Trait::Plastic*>(factor.get()))
+    {
+      FOUR_C_ASSERT_ALWAYS(plastic_factor == nullptr,
+          "The multiplicative split material {} has more than one plastic inelastic factor.",
+          params_->id());
+      plastic_factor = plastic;
+    }
+  }
+  FOUR_C_ASSERT_ALWAYS(plastic_factor != nullptr,
+      "The multiplicative split material {} has no plastic inelastic factor.", params_->id());
+  return *plastic_factor;
+}
+
 FOUR_C_NAMESPACE_CLOSE

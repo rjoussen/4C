@@ -51,6 +51,7 @@
 #include "4C_mat_constraintmixture_history.hpp"
 #include "4C_mat_crystal_plasticity.hpp"
 #include "4C_mat_damage.hpp"
+#include "4C_mat_ductile_damage.hpp"
 #include "4C_mat_elasthyper.hpp"
 #include "4C_mat_elchmat.hpp"
 #include "4C_mat_fluid_linear_density_viscosity.hpp"
@@ -239,7 +240,8 @@ namespace
       << Mat::BeamElastHyperMaterialType<Sacado::Fad::DFad<double>>::instance().name() << " "
       << Discret::Elements::KirchhoffLoveShellNurbsType::instance().name() << " "
       << Mat::PlasticLinElastType::instance().name() << " " << Mat::RobinsonType::instance().name()
-      << " " << Mat::DamageType::instance().name() << " " << Mortar::NodeType::instance().name()
+      << " " << Mat::DamageType::instance().name() << " "
+      << Mat::DuctileDamageType::instance().name() << " " << Mortar::NodeType::instance().name()
       << " " << Mortar::ElementType::instance().name() << " "
       << CONTACT::NodeType::instance().name() << " " << CONTACT::FriNodeType::instance().name()
       << " " << CONTACT::ElementType::instance().name() << " "

@@ -274,6 +274,9 @@ namespace Mat
       //! current equivalent stress (for all Gauss points)
       std::vector<double> current_equiv_stress;
 
+      //! current mean stress (for all Gauss points), only valid until the next update (not packed)
+      std::vector<double> current_mean_stress;
+
 
       //! absolute temperature at the current time instant (for all Gauss points)
       std::vector<double> current_temperature;
@@ -492,6 +495,9 @@ namespace Mat
 
       //! deviatoric, symmetric part of the thermo-elastic Mandel stress tensor
       Core::LinAlg::Matrix<3, 3> curr_Mtheta_dev_sym_M{Core::LinAlg::Initialization::zero};
+
+      //! mean stress, i.e., a third of the trace of the thermo-elastic Mandel stress tensor
+      double curr_mean_stress{0.0};
 
       //! equivalent tensile stress
       double curr_equiv_stress{0.0};

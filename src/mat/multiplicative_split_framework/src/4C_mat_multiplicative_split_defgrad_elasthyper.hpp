@@ -16,6 +16,7 @@
 #include "4C_linalg_tensor.hpp"
 #include "4C_mat_multiplicative_split_defgrad_elasthyper_service.hpp"
 #include "4C_mat_so3_material.hpp"
+#include "4C_mat_trait_plastic.hpp"
 #include "4C_mat_trait_thermo_solid.hpp"
 #include "4C_material_parameter_base.hpp"
 #include "4C_utils_exceptions.hpp"
@@ -178,7 +179,7 @@ namespace Mat
     that are needed to set up the system to be solved are evaluated in the derived classes
     of the interface class 'InelasticDefgradFactors'.
 */
-  class MultiplicativeSplitDefgradElastHyper : public Trait::ThermoSolid
+  class MultiplicativeSplitDefgradElastHyper : public Trait::ThermoSolid, public Trait::Plastic
   {
    public:
     /// construct empty material object
@@ -253,6 +254,25 @@ namespace Mat
 
     bool evaluate_output_data(
         const std::string& name, Core::LinAlg::SerialDenseMatrix& data) const override;
+
+    //! @name Plastic interface of the only plastic inelastic factor, throws if there is none or
+    //! more than one
+    //! @{
+    [[nodiscard]] double equivalent_plastic_strain(int gp) const override
+    {
+      return plastic_factor().equivalent_plastic_strain(gp);
+    }
+
+    [[nodiscard]] double equivalent_stress(int gp) const override
+    {
+      return plastic_factor().equivalent_stress(gp);
+    }
+
+    [[nodiscard]] double mean_stress(int gp) const override
+    {
+      return plastic_factor().mean_stress(gp);
+    }
+    //! @}
 
     /*!
      * @brief Evaluate off-diagonal stiffness matrix contributions due to the inelastic deformation,
@@ -349,6 +369,9 @@ namespace Mat
 
     /// Holds and classifies all inelastic factors
     std::shared_ptr<InelasticFactorsHandler> inelastic_;
+
+    //! Return the only plastic inelastic factor or throw if there is none or more than one
+    [[nodiscard]] const Trait::Plastic& plastic_factor() const;
 
     /// My material parameters
     Mat::PAR::MultiplicativeSplitDefgradElastHyper* params_;

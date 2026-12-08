@@ -10,11 +10,13 @@
 #include "4C_io_input_parameter_container.templates.hpp"
 #include "4C_linalg_serialdensematrix.hpp"
 #include "4C_linalg_tensor_conversion.hpp"
+#include "4C_linalg_tensor_generators.hpp"
 #include "4C_linalg_utils_densematrix_funct.hpp"
 #include "4C_mat_inelastic_defgrad_factors_service.hpp"
 #include "4C_mat_inelastic_defgrad_factors_test_utils_test.hpp"
 #include "4C_mat_multiplicative_split_defgrad_elasthyper.hpp"
 #include "4C_mat_multiplicative_split_defgrad_elasthyper_test_utils_test.hpp"
+#include "4C_mat_trait_plastic.hpp"
 #include "4C_structure_new_enum_lists.hpp"
 #include "4C_unittest_utils_assertions_test.hpp"
 #include "4C_utils_enum.hpp"
@@ -235,6 +237,33 @@ namespace
     { return evaluate(F, temperature_).stress; };
     expect_near_central_difference(
         dSdF, Core::Utils::evaluate_derivative_central_differences(stress, F_, 1.0e-6));
+  }
+
+  TEST_P(MultiplicativeSplitDefgradElastHyperViscoplastTest, PlasticInterfaceGivesTheMandelStress)
+  {
+    const auto S = evaluate(F_, temperature_).stress;
+    const Mat::Trait::Plastic& plastic = *multiplicative_split_;
+
+    // tr M = tr(C_e S_theta) = tr(C S) for any plastic deformation
+    const Core::LinAlg::SymmetricTensor<double, 3, 3> C =
+        Core::LinAlg::assume_symmetry(Core::LinAlg::transpose(F_) * F_);
+    const double mean_stress = Core::LinAlg::ddot(C, S) / 3.0;
+    ASSERT_GT(std::abs(mean_stress), 0.0);
+    EXPECT_NEAR(plastic.mean_stress(0), mean_stress, 1.0e-10 * std::abs(mean_stress));
+
+    // for isotropic elasticity, M is symmetric and has the invariants of the Kirchhoff stress,
+    // i.e., its von Mises equivalent is the one of the Kirchhoff stress
+    const auto [elastic_summands, mat_behavior, plastic_state, temperature_coupling] = GetParam();
+    if (elastic_summands == ElasticSummands::coup_neo_hooke_transv_iso ||
+        mat_behavior != ViscoplastUtils::MatBehavior::isotropic)
+      return;
+    const Core::LinAlg::SymmetricTensor<double, 3, 3> tau =
+        Core::LinAlg::assume_symmetry(F_ * S * Core::LinAlg::transpose(F_));
+    const Core::LinAlg::SymmetricTensor<double, 3, 3> deviatoric_tau =
+        tau -
+        Core::LinAlg::trace(tau) / 3.0 * Core::LinAlg::TensorGenerators::identity<double, 3, 3>;
+    const double von_mises = std::sqrt(1.5 * Core::LinAlg::ddot(deviatoric_tau, deviatoric_tau));
+    EXPECT_NEAR(plastic.equivalent_stress(0), von_mises, 1.0e-10 * von_mises);
   }
 
   INSTANTIATE_TEST_SUITE_P(ElasticSummandsMatBehaviorsAndStates,

@@ -19,6 +19,7 @@
 #include "4C_mat_inelastic_defgrad_factors_service.hpp"
 #include "4C_mat_multiplicative_split_defgrad_elasthyper.hpp"
 #include "4C_mat_so3_material.hpp"
+#include "4C_mat_trait_plastic.hpp"
 #include "4C_mat_vplast_law.hpp"
 #include "4C_material_parameter_base.hpp"
 #include "4C_utils_enum.hpp"
@@ -1480,7 +1481,8 @@ namespace Mat
    *  -# Bonet et al., A simple orthotropic, transversely isotropic hyperelastic constitutive
    * equation for large strain computations, Comput. Methods Appl. Mech. Engrg. 162, 1998
    */
-  class InelasticDefgradTransvIsotropElastViscoplast : public InelasticDefgradFactors
+  class InelasticDefgradTransvIsotropElastViscoplast : public InelasticDefgradFactors,
+                                                       public Trait::Plastic
   {
    public:
     /*!
@@ -1594,6 +1596,21 @@ namespace Mat
 
     bool evaluate_output_data(
         const std::string& name, Core::LinAlg::SerialDenseMatrix& data) const override;
+
+    [[nodiscard]] double equivalent_plastic_strain(int gp) const override
+    {
+      return time_step_quantities_.current_plastic_strain[gp];
+    }
+
+    [[nodiscard]] double equivalent_stress(int gp) const override
+    {
+      return time_step_quantities_.current_equiv_stress[gp];
+    }
+
+    [[nodiscard]] double mean_stress(int gp) const override
+    {
+      return time_step_quantities_.current_mean_stress[gp];
+    }
 
     /*! @brief Evaluate the current state variables based on a given right Cauchy-Green
      * deformation tensor, given inverse plastic deformation gradient and given equivalent

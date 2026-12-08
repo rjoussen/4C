@@ -1907,10 +1907,11 @@ Mat::InelasticDefgradTransvIsotropElastViscoplast::evaluate_state_quantities(
   const Core::LinAlg::SymmetricTensor<double, 3, 3> Mtheta_sym =
       Core::LinAlg::assume_symmetry(0.5 * (CeStheta + Core::LinAlg::transpose(CeStheta)));
 
-  // calculate deviatoric part of the symmetric Mandel stress
+  // calculate mean and deviatoric part of the symmetric Mandel stress
+  state_quantities.curr_mean_stress = 1.0 / 3.0 * Core::LinAlg::trace(Mtheta_sym);
   state_quantities.curr_Mtheta_dev_sym_M = Core::LinAlg::make_matrix(Core::LinAlg::get_full(
-      Mtheta_sym - (1.0 / 3.0 * Core::LinAlg::trace(Mtheta_sym)) *
-                       Core::LinAlg::TensorGenerators::identity<double, 3, 3>));
+      Mtheta_sym -
+      state_quantities.curr_mean_stress * Core::LinAlg::TensorGenerators::identity<double, 3, 3>));
 
   // for transverse isotropy: we use the Hill 1949 yield condition, adapted for transversely
   // isotropic materials --> get yield function parameters A, B, F
@@ -3069,6 +3070,7 @@ Mat::InelasticDefgradTransvIsotropElastViscoplast::constitutive_update(
   time_step_quantities_.current_plastic_defgrad_inverse[gp_] = result.inv_plastic_defgrad;
   time_step_quantities_.current_plastic_strain[gp_] = result.plastic_strain;
   time_step_quantities_.current_equiv_stress[gp_] = state_quantities_.curr_equiv_stress;
+  time_step_quantities_.current_mean_stress[gp_] = state_quantities_.curr_mean_stress;
   time_step_quantities_.current_rightCG[gp_] = local_integration_input.right_cg;
   time_step_quantities_.current_defgrad[gp_] = local_integration_input.defgrad;
 

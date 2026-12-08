@@ -393,6 +393,7 @@ void Mat::InelasticDefgradTransvIsotropElastViscoplastUtils::TimeStepQuantities:
   // update last_ and current_ values of the equivalent stress
   last_equiv_stress.resize(1, 0.0);
   current_equiv_stress.resize(1, 0.0);  // value irrelevant at this point
+  current_mean_stress.resize(1, 0.0);   // value irrelevant at this point
 
   // default values of the right CG tensor: unit tensor
   last_rightCG.resize(1, id3x3);
@@ -434,6 +435,7 @@ void Mat::InelasticDefgradTransvIsotropElastViscoplastUtils::TimeStepQuantities:
   // default values of the equivalent stress for ALL Gauss Points
   last_equiv_stress.resize(numgp, last_equiv_stress[0]);
   current_equiv_stress.resize(numgp, current_equiv_stress[0]);  // value irrelevant at this point
+  current_mean_stress.resize(numgp, current_mean_stress[0]);    // value irrelevant at this point
 
   // default values of the deformation gradient
   last_defgrad.resize(numgp, last_defgrad[0]);
@@ -521,7 +523,8 @@ void Mat::InelasticDefgradTransvIsotropElastViscoplastUtils::TimeStepQuantities:
   current_plastic_strain.resize(last_plastic_strain.size(),
       last_plastic_strain[0]);  // value irrelevant
   current_equiv_stress.resize(last_equiv_stress.size(),
-      last_equiv_stress[0]);  // value irrelevant
+      last_equiv_stress[0]);                                  // value irrelevant
+  current_mean_stress.resize(last_equiv_stress.size(), 0.0);  // value irrelevant
   current_temperature.resize(last_temperature.size(),
       0.0);  // value irrelevant
 

@@ -1529,6 +1529,42 @@ std::unordered_map<Core::Materials::MaterialType, Core::IO::InputSpec> Global::v
         {.description = "elasto-plastic von Mises material with ductile damage"});
   }
 
+  /*----------------------------------------------------------------------*/
+  // Ductile damage of a wrapped plastic solid material
+  {
+    using namespace Core::IO::InputSpecBuilders::Validators;
+    known_materials[Core::Materials::m_ductile_damage] = group("MAT_Struct_DuctileDamage",
+        {
+            parameter<int>(
+                "MATID", {.description = "material id of the wrapped plastic solid material"}),
+            parameter<double>("D1", {.description = "parameter d1 of the fracture strain [d1 + "
+                                                    "d2 exp(d3 triaxiality)] (Johnson-Cook)"}),
+            parameter<double>("D2", {.description = "parameter d2 of the fracture strain"}),
+            parameter<double>("D3", {.description = "parameter d3 of the fracture strain"}),
+            parameter<double>("D4",
+                {.description = "parameter d4 of the strain rate factor [1 + d4 ln max(rate / "
+                                "reference rate, 1)] of the fracture strain",
+                    .default_value = 0.0}),
+            parameter<double>("REFERENCE_STRAIN_RATE",
+                {.description = "reference plastic strain rate of the fracture strain",
+                    .default_value = 1.0,
+                    .validator = positive<double>()}),
+            parameter<double>("D5",
+                {.description = "parameter d5 of the temperature factor [1 + d5 (T - T_0) / (T_m "
+                                "- T_0)] of the fracture strain",
+                    .default_value = 0.0}),
+            parameter<std::optional<double>>("REFERENCE_TEMPERATURE",
+                {.description = "reference temperature T_0 of the fracture strain, required for "
+                                "D5 != 0"}),
+            parameter<std::optional<double>>("MELTING_TEMPERATURE",
+                {.description = "melting temperature T_m of the fracture strain, required for D5 "
+                                "!= 0"}),
+        },
+        {.description = "Ductile damage initiation of a wrapped plastic solid material with the "
+                        "Johnson-Cook fracture strain. So far passive: the stress is not degraded, "
+                        "the initiation indicator is only an output"});
+  }
+
 
   /*----------------------------------------------------------------------*/
   // Visco-elastic Neo-Hookean material law
