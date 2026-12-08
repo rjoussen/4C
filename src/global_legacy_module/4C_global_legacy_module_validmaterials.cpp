@@ -2918,6 +2918,13 @@ std::unordered_map<Core::Materials::MaterialType, Core::IO::InputSpec> Global::v
                 {.description = "Settings for registering errors within the procedures used for "
                                 "constitutive update",
                     .required = false}),
+            parameter<std::optional<double>>("MAX_PLASTIC_STRAIN_INCR_PER_STEP",
+                {.description =
+                        "maximum increment of the equivalent plastic strain within one time step "
+                        "(converged local solution); if it is exceeded, a smaller time step is "
+                        "requested to control the time integration error. If not given, the "
+                        "increment is not checked.",
+                    .validator = null_or(positive<double>())}),
             group<AEI::AEIParams>("ADAPTIVE_ESTIMATE_INTERPOLATION",
                 {
                     parameter<bool>("USE_ADAPTIVE_ESTIMATE_INTERPOLATION",

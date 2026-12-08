@@ -122,6 +122,8 @@ namespace
             .max_plastic_strain_incr = std::exp(30.0),
             .register_plastic_strain_deriv_incr_overflow = false,
             .max_plastic_strain_deriv_incr = std::exp(30.0)});
+    viscoplastic_factor_data.add<std::optional<double>>(
+        "MAX_PLASTIC_STRAIN_INCR_PER_STEP", std::nullopt);
     viscoplastic_factor_data.add(
         "ADAPTIVE_ESTIMATE_INTERPOLATION", InelasticDefgradFactorsTestUtils::set_up_aei_params(
                                                {.use_adaptive_estimate_interpolation = false}));

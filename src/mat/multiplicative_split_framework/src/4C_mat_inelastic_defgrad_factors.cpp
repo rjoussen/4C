@@ -704,6 +704,8 @@ Mat::PAR::InelasticDefgradTransvIsotropElastViscoplast::
       error_registration_settings_(
           matdata.parameters.get<ViscoplastUtils::ErrorRegistrationSettings>(
               "ERROR_REGISTRATION_SETTINGS")),
+      max_plastic_strain_incr_per_step_(
+          matdata.parameters.get<std::optional<double>>("MAX_PLASTIC_STRAIN_INCR_PER_STEP")),
       adaptive_estimate_interpolation_params_(
           matdata.parameters.get<AEI::AEIParams>("ADAPTIVE_ESTIMATE_INTERPOLATION"))
 {
@@ -3064,6 +3066,22 @@ Mat::InelasticDefgradTransvIsotropElastViscoplast::constitutive_update(
     // update inverse inelastic defgrad and plastic strain
     result.inv_plastic_defgrad = extract_inverse_inelastic_defgrad(sol);
     result.plastic_strain = sol(9);
+
+    // control the time integration error: request a smaller time step if the converged plastic
+    // strain increment of this time step is too large
+    const double plastic_strain_incr =
+        result.plastic_strain - time_step_quantities_.last_plastic_strain[gp_];
+    const std::optional<double> max_plastic_strain_incr =
+        parameter()->max_plastic_strain_incr_per_step();
+    if (max_plastic_strain_incr && plastic_strain_incr > *max_plastic_strain_incr)
+    {
+      const std::string base_error_string = std::format(
+          "Plastic strain increment {} exceeds MAX_PLASTIC_STRAIN_INCR_PER_STEP = {} in the "
+          "current time step (dt = {})",
+          plastic_strain_incr, *max_plastic_strain_incr, time_step_tracker_.dt);
+      Core::Mat::StepReduction::request_or_throw_error(
+          base_error_string, get_error_warning_info(base_error_string));
+    }
   }
 
   // update history variables of material

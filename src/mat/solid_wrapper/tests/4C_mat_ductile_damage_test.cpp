@@ -126,6 +126,7 @@ namespace
             .max_plastic_strain_incr = std::exp(30.0),
             .register_plastic_strain_deriv_incr_overflow = false,
             .max_plastic_strain_deriv_incr = std::exp(30.0)});
+    data.add<std::optional<double>>("MAX_PLASTIC_STRAIN_INCR_PER_STEP", std::nullopt);
     data.add("ADAPTIVE_ESTIMATE_INTERPOLATION",
         ViscoplastUtils::AdaptiveEstimateInterpolation::AEIParams{
             .use_adaptive_estimate_interpolation = false});

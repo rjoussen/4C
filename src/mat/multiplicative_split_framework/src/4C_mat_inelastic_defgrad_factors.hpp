@@ -409,6 +409,12 @@ namespace Mat
         return error_registration_settings_;
       }
 
+      //! get the maximum plastic strain increment per time step (no check if not set)
+      [[nodiscard]] std::optional<double> max_plastic_strain_incr_per_step() const
+      {
+        return max_plastic_strain_incr_per_step_;
+      }
+
       //! is the Adaptive Estimate Interpolation used?
       [[nodiscard]] bool use_adaptive_estimate_interpolation() const
       {
@@ -474,6 +480,10 @@ namespace Mat
       //! get error registration settings for the constitutive update
       const InelasticDefgradTransvIsotropElastViscoplastUtils::ErrorRegistrationSettings
           error_registration_settings_;
+
+      //! maximum plastic strain increment per time step; a smaller time step is requested if the
+      //! converged increment exceeds it (no check if not set)
+      const std::optional<double> max_plastic_strain_incr_per_step_;
 
       //! Adaptive Estimate Interpolation parameters
       const InelasticDefgradTransvIsotropElastViscoplastUtils::AdaptiveEstimateInterpolation::
