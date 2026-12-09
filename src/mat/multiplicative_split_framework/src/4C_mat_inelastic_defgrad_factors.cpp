@@ -3020,6 +3020,17 @@ Mat::InelasticDefgradTransvIsotropElastViscoplast::HistoryVariables
 Mat::InelasticDefgradTransvIsotropElastViscoplast::constitutive_update(
     const Core::LinAlg::Matrix<3, 3>& FredM, const double temperature)
 {
+  // the iterates of a diverging global Newton can contain inverted or non-finite deformation
+  // gradients; the local integration is not defined for them, so request a smaller time step
+  const double det_F = FredM.determinant();
+  if (!std::isfinite(det_F) || det_F <= 0.0)
+  {
+    const std::string base_error_string =
+        std::format("Inadmissible deformation gradient: det F = {}", det_F);
+    Core::Mat::StepReduction::request_or_throw_error(
+        base_error_string, get_error_warning_info(base_error_string));
+  }
+
   // declare output: history variables (after the constitutive update)
   HistoryVariables result;
 
