@@ -15,6 +15,7 @@
 
 #include <mpi.h>
 
+#include <functional>
 #include <string>
 #include <tuple>
 
@@ -31,6 +32,12 @@ namespace
   void synchronize_without_request()
   {
     run_and_synchronize_requests(MPI_COMM_WORLD, [] {});
+  }
+
+  void synchronize_with_request()
+  {
+    run_and_synchronize_requests(
+        MPI_COMM_WORLD, [] { request_reduction_on_rank_1("rank 1 requested."); });
   }
 
   TEST(MaterialStepReductionRequest, NoRequestReturnsFalse)
@@ -136,25 +143,79 @@ namespace
         Core::Exception, "Reason:\ndetailed reason on all ranks.");
   }
 
-  TEST(MaterialStepReductionRequest, NestedRegionsThrow)
+  TEST(MaterialStepReductionRequest, NestedDetectionHandlesOnlyItsOwnRequests)
   {
-#ifndef FOUR_C_ENABLE_ASSERTIONS
-    GTEST_SKIP() << "Nested regions are only checked when assertions are enabled.";
-#else
-    FOUR_C_EXPECT_THROW_WITH_MESSAGE(
-        std::ignore = run_and_detect_synchronized_request(
-            true, [] { std::ignore = run_and_detect_synchronized_request(true, [] {}); }),
-        Core::Exception,
-        "Nested Core::Mat::StepReduction::run_and_detect_synchronized_request() calls are not "
-        "supported");
+    bool inner_request_detected = false;
+    bool outer_operation_continued = false;
+    const bool outer_request_detected = run_and_detect_synchronized_request(true,
+        [&]
+        {
+          inner_request_detected =
+              run_and_detect_synchronized_request(true, synchronize_with_request);
+          outer_operation_continued = true;
+          // the outer detection is active again
+          synchronize_with_request();
+        });
+
+    EXPECT_TRUE(inner_request_detected);
+    EXPECT_TRUE(outer_operation_continued);
+    EXPECT_TRUE(outer_request_detected);
+  }
+
+  TEST(MaterialStepReductionRequest, EnabledDetectionInsideDisabledDetection)
+  {
+    const auto request_on_all_ranks = []
+    {
+      run_and_synchronize_requests(
+          MPI_COMM_WORLD, [] { request_or_throw_error("all ranks requested."); });
+    };
 
     FOUR_C_EXPECT_THROW_WITH_MESSAGE(
-        std::ignore = run_and_detect_synchronized_request(true,
-            [] { run_and_synchronize_requests(MPI_COMM_WORLD, synchronize_without_request); }),
-        Core::Exception,
+        std::ignore = run_and_detect_synchronized_request(false,
+            [&]
+            {
+              EXPECT_TRUE(run_and_detect_synchronized_request(true, request_on_all_ranks));
+              // requests are disabled again after the nested detection
+              request_on_all_ranks();
+            }),
+        Core::Exception, "disabled handling of these requests");
+  }
+
+  TEST(MaterialStepReductionRequest, EscalatedRequestIsDetectedByOuterDetection)
+  {
+    const bool outer_request_detected = run_and_detect_synchronized_request(true,
+        []
+        {
+          if (run_and_detect_synchronized_request(true, synchronize_with_request))
+            escalate_synchronized_request("inner reduction failed.");
+        });
+
+    EXPECT_TRUE(outer_request_detected);
+  }
+
+  TEST(MaterialStepReductionRequest, EscalationWithoutEnabledDetectionThrows)
+  {
+    FOUR_C_EXPECT_THROW_WITH_MESSAGE(escalate_synchronized_request("inner reduction failed."),
+        Core::Exception, "Reason:\ninner reduction failed.");
+  }
+
+  TEST(MaterialStepReductionRequest, InvalidCallsInsideSynchronizationThrow)
+  {
+    const auto run_synchronized = [](const std::function<void()>& evaluation)
+    {
+      std::ignore = run_and_detect_synchronized_request(
+          true, [&] { run_and_synchronize_requests(MPI_COMM_WORLD, evaluation); });
+    };
+    const auto detect = [] { std::ignore = run_and_detect_synchronized_request(true, [] {}); };
+    const auto escalate = [] { escalate_synchronized_request("called by a material."); };
+
+    FOUR_C_EXPECT_THROW_WITH_MESSAGE(run_synchronized(synchronize_without_request), Core::Exception,
         "Nested Core::Mat::StepReduction::run_and_synchronize_requests() calls are not "
         "supported");
-#endif
+    FOUR_C_EXPECT_THROW_WITH_MESSAGE(
+        run_synchronized(detect), Core::Exception, "must not be called inside");
+    FOUR_C_EXPECT_THROW_WITH_MESSAGE(
+        run_synchronized(escalate), Core::Exception, "must not be called inside");
   }
 
   TEST(MaterialStepReductionRequest, UnrelatedExceptionPropagatesAndResetsRegions)

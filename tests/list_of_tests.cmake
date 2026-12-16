@@ -883,6 +883,7 @@ four_c_test(TEST_FILE levelset_zalesaks_disc_51x51_reinitgeo.4C.yaml NP 3 RETURN
 __four_c_test_restart(BASED_ON ${current} SAME_FILE NP 3 RESTART_STEP 10 REQUIRED_DEPENDENCIES Qhull)
 four_c_test(TEST_FILE levelset_zalesaks_disc_51x51_reinitgeo_adv.4C.yaml NP 3 RETURN_AS current REQUIRED_DEPENDENCIES Qhull)
 __four_c_test_restart(BASED_ON ${current} SAME_FILE NP 3 RESTART_STEP 10 REQUIRED_DEPENDENCIES Qhull)
+four_c_test(TEST_FILE line_search_step_reduction.4C.yaml NP 2)
 four_c_test(TEST_FILE loadlin.4C.yaml NP 2)
 four_c_test(TEST_FILE locsys_beam_pointcoupling.4C.yaml NP 2)
 four_c_test(TEST_FILE locsys2D.4C.yaml NP 2)

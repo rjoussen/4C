@@ -14,6 +14,7 @@
 #include "4C_solver_nonlin_nox_inner_statustest_generic.hpp"
 #include "4C_solver_nonlin_nox_linesearch_controller.hpp"
 
+#include <mpi.h>
 #include <NOX_LineSearch_Generic.H>
 #include <NOX_StatusTest_Generic.H>
 
@@ -91,12 +92,22 @@ namespace NOX
         /// weak reset
         void reset();
 
+        /*!
+         * \brief Evaluate the residual of the trial step in \p grp
+         *
+         * @return false if the trial step could not be evaluated and has to be reduced.
+         */
+        bool evaluate_trial_step(::NOX::Abstract::Group& grp, MPI_Comm comm) const;
+
         //! throw NOX error
         void throw_error(const std::string& functionName, const std::string& errorMsg) const;
 
        private:
-        //! whether floating point exceptions should lead to backtracking
-        bool allow_floating_point_exceptions_;
+        //! whether a trial step that cannot be evaluated should lead to backtracking
+        bool allow_exceptions_;
+
+        //! maximum number of trial steps
+        int max_iters_;
 
         //! inner iteration counter
         int ls_iters_;

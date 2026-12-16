@@ -60,8 +60,8 @@ namespace
   @brief Internal typed exception to signal a synchronized request to
   \ref run_and_detect_synchronized_request().
 
-  This signal is only thrown by \ref run_and_synchronize_requests() as a result of at least one rank
-  throwing \ref RankLocalRequestSignal.
+  This signal is thrown by \ref run_and_synchronize_requests() as a result of at least one rank
+  throwing \ref RankLocalRequestSignal, and by \ref escalate_synchronized_request().
   */
   class SynchronizedRequestSignal : public std::exception
   {
@@ -77,7 +77,7 @@ namespace
   {
     explicit RequestSynchronizationGuard()
     {
-      FOUR_C_ASSERT(not request_synchronization_active,
+      FOUR_C_ASSERT_ALWAYS(not request_synchronization_active,
           "Nested Core::Mat::StepReduction::run_and_synchronize_requests() calls are not "
           "supported.");
 
@@ -89,14 +89,14 @@ namespace
   };
 
   /// Internal RAII guard managing the \ref request_detection_active and \ref requests_enabled
-  /// flags.
+  /// flags. The flags of an enclosing detection region are restored at the end of a nested one.
   struct SynchronizedRequestDetectionGuard
   {
     explicit SynchronizedRequestDetectionGuard(const bool enabled)
     {
-      FOUR_C_ASSERT(not request_detection_active,
-          "Nested Core::Mat::StepReduction::run_and_detect_synchronized_request() calls are "
-          "not supported.");
+      FOUR_C_ASSERT_ALWAYS(not request_synchronization_active,
+          "Core::Mat::StepReduction::run_and_detect_synchronized_request() must not be called "
+          "inside Core::Mat::StepReduction::run_and_synchronize_requests().");
 
       request_detection_active = true;
       requests_enabled = enabled;
@@ -107,9 +107,13 @@ namespace
 
     ~SynchronizedRequestDetectionGuard()
     {
-      requests_enabled = false;
-      request_detection_active = false;
+      requests_enabled = previous_requests_enabled_;
+      request_detection_active = previous_request_detection_active_;
     }
+
+   private:
+    const bool previous_request_detection_active_ = request_detection_active;
+    const bool previous_requests_enabled_ = requests_enabled;
   };
 
 }  // namespace
@@ -198,6 +202,21 @@ void Core::Mat::StepReduction::run_and_synchronize_requests(
   }
 
   return false;
+}
+
+void Core::Mat::StepReduction::escalate_synchronized_request(const std::string& reason)
+{
+  FOUR_C_ASSERT_ALWAYS(not request_synchronization_active,
+      "Core::Mat::StepReduction::escalate_synchronized_request() must not be called inside "
+      "Core::Mat::StepReduction::run_and_synchronize_requests().");
+
+  FOUR_C_ASSERT_ALWAYS(requests_enabled,
+      "A step reduction was passed on, but the enclosing algorithm does not handle material step "
+      "reduction requests or disabled their handling.\n"
+      "Reason:\n{}",
+      reason);
+
+  throw SynchronizedRequestSignal();
 }
 
 FOUR_C_NAMESPACE_CLOSE

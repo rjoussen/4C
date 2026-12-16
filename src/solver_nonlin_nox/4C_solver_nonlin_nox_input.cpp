@@ -162,16 +162,22 @@ std::vector<Core::IO::InputSpec> NOX::valid_parameters()
               "Recovery Step", {.description = "step to take when the line search fails "
                                                "(defaults to value for \"Default Step\")",
                                    .default_value = 1.0}),
-          parameter<int>(
-              "Max Iters", {.description = "maximum number of iterations", .default_value = 50}),
+          parameter<int>("Max Iters",
+              {.description = "maximum number of trial steps, including the first one with the "
+                              "default step length. If none of them is accepted, the nonlinear "
+                              "solve is aborted.",
+                  .default_value = 50}),
           parameter<double>("Reduction Factor",
               {.description = "A multiplier between zero and one that reduces the "
                               "step size between line search iterations",
                   .default_value = 0.5}),
           parameter<bool>("Allow Exceptions",
               {.description =
-                      "If set to true and if FOUR_C_ENABLE_FE_TRAPPING is enabled, floating point "
-                      "exceptions during trial evaluations will lead to a step reduction.",
+                      "If set to true, a trial step that cannot be evaluated leads to a reduction "
+                      "of the step length. This is the case if a material requests a step "
+                      "reduction or, if FOUR_C_ENABLE_FE_TRAPPING is enabled, if a floating point "
+                      "exception occurs. If the last trial step allowed by \"Max Iters\" cannot be "
+                      "evaluated, the step reduction is passed on to the time integration.",
                   .default_value = false})},
       {.required = false}));
 

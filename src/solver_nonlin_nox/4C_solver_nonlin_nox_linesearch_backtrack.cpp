@@ -9,6 +9,7 @@
 
 #include "4C_comm_mpi_utils.hpp"
 #include "4C_linalg_vector.hpp"
+#include "4C_material_step_reduction_request.hpp"
 #include "4C_solver_nonlin_nox_group.hpp"
 #include "4C_solver_nonlin_nox_linesearch_prepostoperator.hpp"
 #include "4C_solver_nonlin_nox_solver_linesearchbased.hpp"
@@ -22,6 +23,9 @@
 #include <NOX_Utils.H>
 #include <Teuchos_ParameterList.hpp>
 #include <Teuchos_StandardParameterEntryValidators.hpp>
+
+#include <format>
+#include <string>
 
 #ifdef FOUR_C_ENABLE_FE_TRAPPING
 #include <cfenv>
@@ -90,7 +94,7 @@ namespace
       if (local_fe_except)
       {
         os << "WARNING: Floating point exception occurred on rank "
-           << Core::Communication::my_mpi_rank(comm);
+           << Core::Communication::my_mpi_rank(comm) << "\n";
       }
 
       return Core::Communication::sum_all(static_cast<int>(local_fe_except), comm) > 0;
@@ -150,7 +154,10 @@ bool NOX::Nln::LineSearch::Backtrack::reset(
   check_type_ = Teuchos::getIntegralValue<::NOX::StatusTest::CheckType>(
       params, "Inner Status Test Check Type");
 
-  allow_floating_point_exceptions_ = p.get("Allow Exceptions", false);
+  allow_exceptions_ = p.get("Allow Exceptions", false);
+
+  max_iters_ = p.get("Max Iters", 50);
+  if (max_iters_ < 1) throw_error("reset", "\"Max Iters\" must be at least 1.");
 
   pre_post_operator_ptr_ = Teuchos::make_rcp<PrePostOperator>(params);
 
@@ -167,6 +174,47 @@ void NOX::Nln::LineSearch::Backtrack::reset()
   status_ = NOX::Nln::Inner::StatusTest::status_unevaluated;
 
   return;
+}
+
+/*----------------------------------------------------------------------------*
+ *----------------------------------------------------------------------------*/
+bool NOX::Nln::LineSearch::Backtrack::evaluate_trial_step(
+    ::NOX::Abstract::Group& grp, MPI_Comm comm) const
+{
+  bool fpe_occurred = false;
+  const auto compute_residual = [&]()
+  {
+    auto rtype = ::NOX::Abstract::Group::Ok;
+    fpe_occurred = run_and_detect_floating_point_exceptions([&]() { rtype = grp.computeF(); },
+        allow_exceptions_, comm, utils_->out(::NOX::Utils::Warning));
+    if (rtype != ::NOX::Abstract::Group::Ok) throw_error("compute", "Unable to compute F!");
+  };
+
+  bool request_detected = false;
+  if (allow_exceptions_)
+  {
+    request_detected =
+        Core::Mat::StepReduction::run_and_detect_synchronized_request(true, compute_residual);
+  }
+  else
+  {
+    compute_residual();
+  }
+
+  const std::string trial_step =
+      std::format("Line search trial {}: step = {:.3e}", ls_iters_, *step_ptr_);
+  if (request_detected)
+  {
+    utils_->out() << trial_step << " rejected due to a material request.\n";
+    return false;
+  }
+  if (fpe_occurred)
+  {
+    utils_->out() << trial_step << " rejected due to a floating point exception.\n";
+    return false;
+  }
+
+  return true;
 }
 
 /*----------------------------------------------------------------------------*
@@ -204,20 +252,18 @@ bool NOX::Nln::LineSearch::Backtrack::compute(::NOX::Abstract::Group& grp, doubl
   // increase iteration counter after initialization
   ++ls_iters_;
 
+  utils_->out(::NOX::Utils::InnerIteration) << "\n"
+                                            << ::NOX::Utils::fill(72, '=') << "\n"
+                                            << "-- Backtrack Line Search -- \n";
+
   // -------------------------------------------------
   // update the solution vector and get a trial point
   // -------------------------------------------------
   grp.computeX(oldGrp, dir, step);
-  ::NOX::Abstract::Group::ReturnType rtype = ::NOX::Abstract::Group::Ok;
-  bool fpe_occurred = false;
+  bool trial_step_evaluated = evaluate_trial_step(grp, comm);
 
-  fpe_occurred = run_and_detect_floating_point_exceptions([&]() { rtype = grp.computeF(); },
-      allow_floating_point_exceptions_, comm, utils_->out(::NOX::Utils::Warning));
-  if (rtype != ::NOX::Abstract::Group::Ok) throw_error("compute", "Unable to compute F!");
-
-  if (fpe_occurred)
+  if (not trial_step_evaluated)
   {
-    utils_->out() << "Last step caused a floating point exception. Reducing step length...\n";
     status_ = NOX::Nln::Inner::StatusTest::status_step_too_long;
   }
   else
@@ -240,19 +286,13 @@ bool NOX::Nln::LineSearch::Backtrack::compute(::NOX::Abstract::Group& grp, doubl
      * already converged! */
     if (ostatus == ::NOX::StatusTest::Converged)
     {
+      utils_->out(::NOX::Utils::InnerIteration) << "The residual is converged for the full step.\n"
+                                                << ::NOX::Utils::fill(72, '=') << "\n";
       return true;
     }
   }
 
-  // -------------------------------------------------
-  // print header if desired
-  // -------------------------------------------------
-
-  utils_->out(::NOX::Utils::InnerIteration) << "\n"
-                                            << ::NOX::Utils::fill(72, '=') << "\n"
-                                            << "-- Backtrack Line Search -- \n";
-
-  if (not fpe_occurred)
+  if (trial_step_evaluated)
   {
     status_ = inner_tests_ptr_->check_status(controller_, grp, check_type_);
     print_update(utils_->out(::NOX::Utils::InnerIteration));
@@ -262,6 +302,26 @@ bool NOX::Nln::LineSearch::Backtrack::compute(::NOX::Abstract::Group& grp, doubl
   // -------------------------------------------------
   while (status_ == NOX::Nln::Inner::StatusTest::status_step_too_long)
   {
+    if (ls_iters_ >= max_iters_)
+    {
+      utils_->out() << "The line search found no acceptable step length in " << max_iters_
+                    << " trials.\n";
+
+      // The last trial step could not be evaluated, because of a material request or a floating
+      // point exception: the enclosing algorithm has to reduce its step.
+      if (not trial_step_evaluated)
+      {
+        Core::Mat::StepReduction::escalate_synchronized_request(
+            "The last trial step of the line search could not be evaluated.");
+      }
+
+      // The last trial step was evaluated, but not accepted. By convention, NOX only treats this as
+      // a failed line search if the step length is zero. Otherwise, it continues with the rejected
+      // step.
+      step = 0.0;
+      return false;
+    }
+
     // -------------------------------------------------
     // reduce step length
     // -------------------------------------------------
@@ -275,12 +335,9 @@ bool NOX::Nln::LineSearch::Backtrack::compute(::NOX::Abstract::Group& grp, doubl
     grp.computeX(oldGrp, dir, step);
     ++ls_iters_;
 
-    fpe_occurred = run_and_detect_floating_point_exceptions([&]() { rtype = grp.computeF(); },
-        allow_floating_point_exceptions_, comm, utils_->out(::NOX::Utils::Warning));
-    if (rtype != ::NOX::Abstract::Group::Ok) throw_error("compute", "Unable to compute F!");
-    if (fpe_occurred)
+    trial_step_evaluated = evaluate_trial_step(grp, comm);
+    if (not trial_step_evaluated)
     {
-      utils_->out() << "Last step caused a floating point exception. Reducing step length...\n";
       status_ = NOX::Nln::Inner::StatusTest::status_step_too_long;
     }
     else
