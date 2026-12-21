@@ -107,6 +107,13 @@ namespace Discret
         return output_element_ghosting_;
       }
 
+      /// whether to write the mesh quality of the elements
+      [[nodiscard]] bool output_element_mesh_quality() const
+      {
+        check_init_setup();
+        return output_element_mesh_quality_;
+      }
+
       /// which optional solid output to write default: none
       [[nodiscard]] Solid::OptQuantityType output_optional_quantity() const
       {
@@ -191,6 +198,9 @@ namespace Discret
 
       /// whether to write the element ghosting information
       bool output_element_ghosting_;
+
+      /// whether to write the mesh quality of the elements
+      bool output_element_mesh_quality_ = false;
 
       /// whether to write an optional quantity
       Solid::OptQuantityType output_optional_quantity_ = Solid::optquantity_none;

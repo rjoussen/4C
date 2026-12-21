@@ -65,6 +65,14 @@ namespace Inpar
                     "ELEMENT_GHOSTING", {.description = "write which processors ghost the elements",
                                             .default_value = false}),
 
+                // write the shape quality of the elements
+                parameter<bool>("ELEMENT_MESH_QUALITY",
+                    {.description =
+                            "write the shape quality of each element (Knupp 2001): the minimum "
+                            "over the nodes of the mean ratio of the Jacobian relative to the "
+                            "ideal element of the cell type; one if ideal, zero if inverted",
+                        .default_value = false}),
+
                 // whether to write node GIDs
                 parameter<bool>("NODE_GID",
                     {.description = "write 4C internal node GIDs", .default_value = false}),

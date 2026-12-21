@@ -16,6 +16,7 @@
 #include "4C_fem_discretization.hpp"
 #include "4C_fem_general_element.hpp"
 #include "4C_fem_general_node.hpp"
+#include "4C_fem_geometry_mesh_quality.hpp"
 #include "4C_fsi_input.hpp"
 #include "4C_global_data.hpp"
 #include "4C_io.hpp"
@@ -58,7 +59,6 @@ ALE::Ale::Ale(std::shared_ptr<Core::FE::Discretization> actdis,
       dispn_(nullptr),
       disi_(nullptr),
       zeros_(nullptr),
-      eledetjac_(nullptr),
       elequality_(nullptr),
       elequalityyesno_(params->get<bool>("ASSESSMESHQUALITY")),
       aletype_(Teuchos::getIntegralValue<ALE::AleDynamic>(*params, "ALE_TYPE")),
@@ -79,8 +79,6 @@ ALE::Ale::Ale(std::shared_ptr<Core::FE::Discretization> actdis,
   rhs_ = std::make_shared<Core::LinAlg::Vector<double>>(*dofrowmap, true);
   zeros_ = std::make_shared<Core::LinAlg::Vector<double>>(*dofrowmap, true);
 
-  eledetjac_ =
-      std::make_shared<Core::LinAlg::Vector<double>>(*discretization()->element_row_map(), true);
   elequality_ =
       std::make_shared<Core::LinAlg::Vector<double>>(*discretization()->element_row_map(), true);
 
@@ -464,7 +462,6 @@ void ALE::Ale::output_state(bool& datawritten)
 
   if (elequalityyesno_)
   {
-    output_->write_vector("det_j", eledetjac_, Core::IO::elementvector);
     output_->write_vector("element_quality", elequality_, Core::IO::elementvector);
   }
 
@@ -785,61 +782,17 @@ void ALE::Ale::update_source_dof(std::shared_ptr<Core::LinAlg::Vector<double>>& 
 /*----------------------------------------------------------------------------*/
 bool ALE::Ale::evaluate_element_quality()
 {
-  if (elequalityyesno_)
-  {
-    // create the parameters for the discretization
-    Teuchos::ParameterList eleparams;
+  // no assessment of mesh quality. Return true to assume that everything is fine.
+  if (!elequalityyesno_) return true;
 
-    discret_->clear_state();
-    discret_->set_state("dispnp", *dispnp_);
+  elequality_->update(
+      1.0, Core::Geo::MeshQuality::element_shape_qualities(*discret_, *dispnp_), 0.0);
 
-    for (int i = 0; i < discretization()->num_my_row_elements(); ++i)
-    {
-      Core::Elements::Element* actele;
-      actele = discretization()->l_row_element(i);
+  double min_quality = 0.0;
+  elequality_->min_value(&min_quality);
+  if (min_quality <= 0.0) FOUR_C_THROW("Inverted element in time step {}", step_);
 
-      // list to define routines at elementlevel
-      Teuchos::ParameterList eleparams;
-      eleparams.set("action", "calc_jacobian_determinant");
-
-      // initialize element vectors
-      Core::Elements::LocationArray la(discretization()->num_dof_sets());
-      actele->location_vector(*discretization(), la);
-
-      // only two entries per element necessary (detJ and quality measure)
-      Core::LinAlg::SerialDenseMatrix elematrix1;
-      Core::LinAlg::SerialDenseMatrix elematrix2;
-      Core::LinAlg::SerialDenseVector elevector1(2);
-      Core::LinAlg::SerialDenseVector elevector2;
-      Core::LinAlg::SerialDenseVector elevector3;
-
-      actele->evaluate(
-          eleparams, *discret_, la, elematrix1, elematrix2, elevector1, elevector2, elevector3);
-
-      eledetjac_->replace_local_value(i, elevector1[0]);
-      elequality_->replace_local_value(i, elevector1[1]);
-
-    }  // loop elements
-
-    discret_->clear_state();
-
-    // check for non-valid elements
-    bool validshapes = true;
-    double negdetjac = 0.0;
-    eledetjac_->min_value(&negdetjac);
-    if (negdetjac <= 0)
-    {
-      validshapes = false;
-      FOUR_C_THROW("Negative determinant {} in time step {}", negdetjac, step_);
-    }
-
-    return validshapes;
-  }
-  else
-  {
-    // no assessment of mesh quality. Return true to assume that everything is fine.
-    return true;
-  }
+  return true;
 }
 
 ////////////////////////////////////////////////////////////////////////////////

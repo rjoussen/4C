@@ -1,0 +1,65 @@
+<?xml version="1.0" ?> 
+<!-- 
+# vtk DataFile Version 3.0
+-->
+<VTKFile type="UnstructuredGrid" version="0.1" compressor="vtkZLibDataCompressor" byte_order="LittleEndian">
+  <UnstructuredGrid>
+    <FieldData>
+      <DataArray type="Float64" Name="TIME" NumberOfTuples="1" format="ascii">
+1.000000000000000e+00 
+      </DataArray>
+    </FieldData>
+
+    <Piece NumberOfPoints="10" NumberOfCells="3" >
+      <Points>
+        <DataArray type="Float64" NumberOfComponents="3" format="ascii">
+0.000000000000000e+00 0.000000000000000e+00 0.000000000000000e+00
+1.000000000000000e+00 0.000000000000000e+00 0.000000000000000e+00
+1.000000000000000e+00 1.000000000000000e+00 0.000000000000000e+00
+0.000000000000000e+00 1.000000000000000e+00 0.000000000000000e+00
+1.000000000000000e+00 0.000000000000000e+00 0.000000000000000e+00
+2.000000000000000e+00 0.000000000000000e+00 0.000000000000000e+00
+1.000000000000000e+00 1.000000000000000e+00 0.000000000000000e+00
+2.000000000000000e+00 0.000000000000000e+00 0.000000000000000e+00
+2.000000000000000e+00 1.000000000000000e+00 0.000000000000000e+00
+1.000000000000000e+00 1.000000000000000e+00 0.000000000000000e+00
+        </DataArray>
+      </Points>
+
+      <Cells>
+        <DataArray type="Int32" Name="connectivity" format="ascii">
+0 1 2 3 4 5 6 7 8 9 
+        </DataArray>
+        <DataArray type="Int32" Name="offsets" format="ascii">
+4 7 10 
+        </DataArray>
+        <DataArray type="UInt8" Name="types" format="ascii">
+9 5 5 
+        </DataArray>
+      </Cells>
+
+  <PointData>
+        <DataArray type="Float64" Name="displacement" NumberOfComponents="2" format="ascii">
+0.000000000000000e+00 0.000000000000000e+00
+1.768038262015661e-01 2.366459484171499e-01
+1.240949412586514e-01 1.683294238932840e-01
+0.000000000000000e+00 0.000000000000000e+00
+1.768038262015661e-01 2.366459484171499e-01
+3.000000000000000e-01 4.000000000000000e-01
+1.240949412586514e-01 1.683294238932840e-01
+3.000000000000000e-01 4.000000000000000e-01
+3.000000000000000e-01 4.000000000000000e-01
+1.240949412586514e-01 1.683294238932840e-01
+        </DataArray>
+  </PointData>
+  <CellData>
+        <DataArray type="Float64" Name="element_mesh_quality" format="ascii">
+9.593729261408472e-01
+8.844989888117767e-01
+9.237891723938618e-01
+        </DataArray>
+      </CellData>
+
+    </Piece>
+  </UnstructuredGrid>
+</VTKFile>

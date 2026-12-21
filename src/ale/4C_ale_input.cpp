@@ -32,7 +32,7 @@ Core::IO::InputSpec ALE::valid_parameters()
               "ALE_TYPE", {.description = "ale mesh movement algorithm", .default_value = solid}),
 
           parameter<bool>("ASSESSMESHQUALITY",
-              {.description = "Evaluate element quality measure according to [Oddy et al. 1988]",
+              {.description = "Evaluate the shape quality of the elements (Knupp 2001)",
                   .default_value = false}),
 
           parameter<bool>(

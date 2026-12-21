@@ -124,8 +124,6 @@ int Discret::Elements::Ale3::evaluate(Teuchos::ParameterList& params,
     act = Ale3::calc_ale_node_normal;
   else if (action == "setup_material")
     act = Ale3::setup_material;
-  else if (action == "calc_jacobian_determinant")
-    act = Ale3::calc_det_jac;
   else
     FOUR_C_THROW("Unknown type of action for Ale3");
 
@@ -229,11 +227,6 @@ int Discret::Elements::Ale3::evaluate(Teuchos::ParameterList& params,
         so3mat->setup(0, {}, {});
       }
       break;  // no setup for St-Venant
-    }
-    case calc_det_jac:
-    {
-      FOUR_C_THROW("Not implement for 3D, yet.");
-      break;
     }
     default:
       FOUR_C_THROW("Unknown type of action for Ale3");

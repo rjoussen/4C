@@ -338,29 +338,6 @@ namespace Discret
                                    ///< approach)
       );
 
-      /*! \brief Calculate determinant of Jacobian mapping and check for validity
-       *
-       *  Use current displacement state, i.e. current/spatial configuration.
-       *  Check for invalid mappings (detJ <= 0)
-       *
-       */
-      void compute_det_jac(
-          Core::LinAlg::SerialDenseVector& elevec1,  ///< vector with element result data
-          const std::vector<int>& lm,                ///< node owning procs
-          const std::vector<double>& disp            ///< nodal displacements
-      );
-
-      /*! \brief Element quality measure according to [Oddy et al. 1988a]
-       *
-       *  Distortion metric for quadrilaterals and hexahedrals. Value is zero for
-       *  squares/cubes and increases to large values for distorted elements.
-       *
-       *  Reference: Oddy A, Goldak J, McDill M, Bibby M (1988): A distortion metric
-       *  for isoparametric finite elements, Trans. Can. Soc. Mech. Engrg.,
-       *  Vol. 12 (4), pp. 213-217
-       */
-      void evaluate_oddy(const Core::LinAlg::SerialDenseMatrix& xjm, double det, double& qm);
-
       void call_mat_geo_nonl(
           const Core::LinAlg::SerialDenseVector& strain,        ///< Green-Lagrange strain vector
           Core::LinAlg::SerialDenseMatrix& stress,              ///< stress vector
@@ -469,9 +446,7 @@ namespace Discret
                                     ///< material configuration
         calc_ale_laplace_spatial,   ///< compute stiffness based on laplacian smoothing based on
                                     ///< spatial configuration
-        setup_material,             ///< Setup material in case of ElastHyper Tool Box
-        calc_det_jac  ///< calculate Jacobian determinant and mesh quality measure according to
-                      ///< [Oddy et al. 1988]
+        setup_material              ///< Setup material in case of ElastHyper Tool Box
       };
 
       //! don't want = operator

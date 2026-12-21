@@ -57,6 +57,8 @@ void Discret::Elements::StructureRuntimeOutputParams::init(
   output_element_gid_ = IO_vtk_structure_structure_paramslist.get<bool>("ELEMENT_GID");
   output_element_material_id_ = IO_vtk_structure_structure_paramslist.get<bool>("ELEMENT_MAT_ID");
   output_element_ghosting_ = IO_vtk_structure_structure_paramslist.get<bool>("ELEMENT_GHOSTING");
+  output_element_mesh_quality_ =
+      IO_vtk_structure_structure_paramslist.get<bool>("ELEMENT_MESH_QUALITY");
   output_optional_quantity_ =
       IO_vtk_structure_structure_paramslist.get<Solid::OptQuantityType>("OPTIONAL_QUANTITY");
   output_node_gid_ = IO_vtk_structure_structure_paramslist.get<bool>("NODE_GID");

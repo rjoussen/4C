@@ -13,6 +13,7 @@
 #include "4C_fem_discretization.hpp"
 #include "4C_fem_discretization_utils.hpp"
 #include "4C_fem_general_utils_gauss_point_postprocess.hpp"
+#include "4C_fem_geometry_mesh_quality.hpp"
 #include "4C_global_data.hpp"
 #include "4C_io.hpp"
 #include "4C_io_discretization_visualization_writer_mesh.hpp"
@@ -756,6 +757,14 @@ void Solid::ModelEvaluator::Structure::write_output_runtime_structure(
   // append element ghosting information if desired
   if (structure_output_params.output_element_ghosting())
     vtu_writer_ptr_->append_element_ghosting_information();
+
+  // append the shape quality of the elements if desired
+  if (structure_output_params.output_element_mesh_quality())
+  {
+    vtu_writer_ptr_->append_result_data_vector_with_context(
+        Core::Geo::MeshQuality::element_shape_qualities(discret(), displacement_state_vector),
+        Core::IO::OutputEntity::element, {"element_mesh_quality"});
+  }
 
   // append node GIDs if desired
   if (structure_output_params.output_node_gid()) vtu_writer_ptr_->append_node_gid("node_gid");

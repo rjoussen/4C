@@ -437,21 +437,15 @@ namespace ALE
     //! @name Assess mesh regularity and element quality
     //@!{
 
-    //! Loop all elements to compute quality measure according to [Oddy et al. 1988a]
+    /*!
+     * @brief Compute the shape quality of all elements (see
+     * Core::Geo::MeshQuality::element_shape_quality())
+     *
+     * @return True; throws if an element is inverted
+     */
     virtual bool evaluate_element_quality();
 
-    //! det of element jacobian
-    std::shared_ptr<Core::LinAlg::Vector<double>> eledetjac_;
-
-    /*! \brief Element quality measure according to [Oddy et al. 1988a]
-     *
-     *  Distortion metric for quadrilaterals and hexahedrals. Value is zero for
-     *  squares/cubes and increases to large values for distorted elements.
-     *
-     *  Reference: Oddy A, Goldak J, McDill M, Bibby M (1988): A distortion metric
-     *  for isoparametric finite elements, Trans. Can. Soc. Mech. Engrg.,
-     *  Vol. 12 (4), pp. 213-217
-     */
+    //! shape quality of the elements: one if ideal, zero if inverted
     std::shared_ptr<Core::LinAlg::Vector<double>> elequality_;
 
     //! Flag to activate (true) and deactivate (false) assessment of mesh quality

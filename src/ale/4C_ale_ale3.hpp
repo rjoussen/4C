@@ -374,9 +374,7 @@ namespace Discret
                                     ///< spatial configuration
         calc_ale_node_normal,       ///< Calculate boundary node normal
         boundary_calc_ale_node_normal,  ///< Calculate boundary node normal
-        setup_material,                 ///< Setup material in case of ElastHyper Tool Box
-        calc_det_jac  ///< calculate Jacobian determinant and mesh quality measure according to
-                      ///< [Oddy et al. 1988]
+        setup_material                  ///< Setup material in case of ElastHyper Tool Box
       };
 
      private:

@@ -48,8 +48,6 @@ int Discret::Elements::Ale2::evaluate(Teuchos::ParameterList& params,
     act = Ale2::calc_ale_springs_spatial;
   else if (action == "setup_material")
     act = Ale2::setup_material;
-  else if (action == "calc_jacobian_determinant")
-    act = Ale2::calc_det_jac;
   else
     FOUR_C_THROW("{} is an unknown type of action for Ale2", action);
 
@@ -142,16 +140,6 @@ int Discret::Elements::Ale2::evaluate(Teuchos::ParameterList& params,
         so3mat->setup(0, {}, {});
       }
       break;  // no setup for St-Venant / classic_lin required
-    }
-    case calc_det_jac:
-    {
-      std::shared_ptr<const Core::LinAlg::Vector<double>> dispnp =
-          discretization.get_state("dispnp");
-      std::vector<double> my_dispnp = Core::FE::extract_values(*dispnp, lm);
-
-      compute_det_jac(elevec1, lm, my_dispnp);
-
-      break;
     }
     default:
     {
@@ -1263,124 +1251,6 @@ void Discret::Elements::Ale2::b_op_lin_cure(Core::LinAlg::SerialDenseMatrix& b_c
   /*----------------------------------------------------------------*/
 
   return;
-}
-
-/*-----------------------------------------------------------------------------*
- *-----------------------------------------------------------------------------*/
-void Discret::Elements::Ale2::compute_det_jac(Core::LinAlg::SerialDenseVector& elevec1,
-    const std::vector<int>& lm, const std::vector<double>& disp)
-{
-  const int numnode = num_node();
-  const int numdf = 2;
-
-  // general arrays
-  Core::LinAlg::SerialDenseVector funct(numnode);
-  Core::LinAlg::SerialDenseMatrix deriv;
-  deriv.shape(2, numnode);
-  Core::LinAlg::SerialDenseMatrix xjm;
-  xjm.shape(2, 2);
-  double det;
-  double qm = 0.0;
-  Core::LinAlg::SerialDenseMatrix xrefe(2, numnode);
-  Core::LinAlg::SerialDenseMatrix xcure(2, numnode);
-
-  Core::LinAlg::SerialDenseVector detjac(4);
-  Core::LinAlg::SerialDenseVector quality(4);
-
-  /*------- get integration data ---------------------------------------- */
-  const Core::FE::CellType distype = shape();
-  if (distype != Core::FE::CellType::quad4)
-    FOUR_C_THROW("Quality metric is currently implemented for Quad4 elements, only.");
-
-  /*----------------------------------------------------- geometry update */
-  for (int k = 0; k < numnode; ++k)
-  {
-    xrefe(0, k) = nodes()[k]->x()[0];
-    xrefe(1, k) = nodes()[k]->x()[1];
-
-    // We always evaluate the current configuration
-    xcure(0, k) = xrefe(0, k) += disp[k * numdf + 0];
-    xcure(1, k) = xrefe(1, k) += disp[k * numdf + 1];
-  }
-
-  // array with x- and y-coordinates of nodes in parameter space
-  double nodepos[4][2];
-  nodepos[0][0] = -1.0;
-  nodepos[0][1] = -1.0;
-  nodepos[1][0] = 1.0;
-  nodepos[1][1] = -1.0;
-  nodepos[2][0] = 1.0;
-  nodepos[2][1] = 1.0;
-  nodepos[3][0] = -1.0;
-  nodepos[3][1] = 1.0;
-
-  /*------------- Loop over all nodes -----------------------------------*/
-  for (int node = 0; node < 4; ++node)
-  {
-    /*================================== gaussian point and weight at it */
-    const double e1 = nodepos[node][0];
-    const double e2 = nodepos[node][1];
-
-    // get values of shape functions and derivatives in the gausspoint
-    // shape functions and their derivatives for polynomials
-    Core::FE::shape_function_2d(funct, e1, e2, distype);
-    Core::FE::shape_function_2d_deriv1(deriv, e1, e2, distype);
-
-    /*--------------------------------------- compute jacobian Matrix */
-    jacobian_matrix(xrefe, deriv, xjm, &det, numnode);
-
-    /*---------------------------- Evaluate quality measure */
-    evaluate_oddy(xjm, det, qm);
-
-
-    detjac[node] = det;
-    quality[node] = qm;
-  }  // loop over nodes
-
-  // assign results
-  double mindetjac = detjac[0];
-  double minqm = quality[0];
-  for (int i = 1; i < 4; ++i)
-  {
-    if (detjac[i] < mindetjac) mindetjac = detjac[i];
-    if (quality[i] < minqm) minqm = quality[i];
-  }
-
-  elevec1[0] = mindetjac;
-  elevec1[1] = minqm;
-
-  return;
-}
-
-/*-----------------------------------------------------------------------------*
- *-----------------------------------------------------------------------------*/
-void Discret::Elements::Ale2::evaluate_oddy(
-    const Core::LinAlg::SerialDenseMatrix& xjm, double det, double& qm)
-{
-  // compute C
-  Core::LinAlg::SerialDenseMatrix c(2, 2, true);
-  for (int i = 0; i < 2; ++i)
-  {
-    for (int j = 0; j < 2; ++j)
-    {
-      for (int k = 0; k < 2; ++k) c(i, j) += xjm(i, k) * xjm(j, k);
-      c(i, j) /= det;
-    }
-  }
-
-  // compute D
-  double d = 0.0;
-  for (int i = 0; i < 2; ++i)
-  {
-    for (int j = 0; j < 2; ++j)
-    {
-      d += c(i, j) * c(i, j);
-    }
-  }
-
-  for (int k = 0; k < 2; ++k) d -= 0.5 * c(k, k);
-
-  qm = d;
 }
 
 FOUR_C_NAMESPACE_CLOSE
