@@ -133,10 +133,12 @@ namespace
   };
 
   /*!
-   * @brief Nonlinear total lagrangian formulation with F-Bar for hex8 and pyramid 5
+   * @brief Nonlinear total lagrangian formulation with F-Bar for hex8, pyramid 5 and quad4 (plane
+   * strain)
    */
   template <Core::FE::CellType celltype>
-    requires(celltype == Core::FE::CellType::hex8 || celltype == Core::FE::CellType::pyramid5)
+    requires(celltype == Core::FE::CellType::hex8 || celltype == Core::FE::CellType::pyramid5 ||
+             celltype == Core::FE::CellType::quad4)
   struct SolidCalculationFormulation<celltype, Solid::KinemType::nonlinearTotLag,
       Discret::Elements::ElementTechnology::fbar, Discret::Elements::PrestressTechnology::none>
   {
@@ -267,6 +269,11 @@ Discret::Elements::SolidCalcVariant<dim> Discret::Elements::create_solid_calcula
         {
           if constexpr (dim == 2)
           {
+            // F_bar does not include the out-of-plane stretch of plane stress
+            FOUR_C_ASSERT_ALWAYS(
+                eletech_c != ElementTechnology::fbar ||
+                    element_properties.plane_assumption == PlaneAssumption::plane_strain,
+                "F-bar is only implemented for plane strain in 2D.");
             return typename SolidCalculationFormulation<celltype_c, kinemtype_c, eletech_c,
                 prestress_tech_c>::type(integration_rules, element_properties.reference_thickness,
                 element_properties.plane_assumption);

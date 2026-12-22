@@ -758,6 +758,8 @@ template class Discret::Elements::SolidEleCalc<Core::FE::CellType::wedge6,
     Discret::Elements::DisplacementBasedLinearKinematicsFormulation<Core::FE::CellType::wedge6>>;
 
 // Fbar element technology
+template class Discret::Elements::SolidEleCalc<Core::FE::CellType::quad4,
+    Discret::Elements::FBarFormulation<Core::FE::CellType::quad4>>;
 template class Discret::Elements::SolidEleCalc<Core::FE::CellType::hex8,
     Discret::Elements::FBarFormulation<Core::FE::CellType::hex8>>;
 template class Discret::Elements::SolidEleCalc<Core::FE::CellType::pyramid5,

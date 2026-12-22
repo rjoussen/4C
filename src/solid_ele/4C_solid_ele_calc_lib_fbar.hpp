@@ -41,17 +41,42 @@ namespace Discret::Elements
   };
 
   /*!
-   * @brief Evaluate the fbar factor \f[ \frac{\mathbf{F}_{\mathrm{centroid}}}{\mathbf{F}}^{1/3}
-   * \f]
+   * @brief Evaluate the fbar factor \f[ \left(\frac{\det
+   * \mathbf{F}_{\mathrm{centroid}}}{\det \mathbf{F}}\right)^{1/\mathrm{dim}} \f]
    *
-   * @param defgrd_centroid (in) : Deformation gradient evaluated at the element centroid
-   * @param defgrd_gp (in) : Deformation gradient evaluated at the Gauss point
+   * In 2D (plane strain), the out-of-plane stretch stays one, so F_bar has det F_centroid too.
+   *
+   * @tparam dim : Dimension of the element
+   * @param defgrd_centroid (in) : Determinant of the deformation gradient at the element centroid
+   * @param defgrd_gp (in) : Determinant of the deformation gradient at the Gauss point
    * @return double : Fbar factor
    */
+  template <unsigned dim>
   inline double evaluate_fbar_factor(const double& defgrd_centroid, const double& defgrd_gp)
   {
-    const double fbar_factor = std::pow(defgrd_centroid / defgrd_gp, 1.0 / 3.0);
+    const double fbar_factor = std::pow(defgrd_centroid / defgrd_gp, 1.0 / dim);
     return fbar_factor;
+  }
+
+  /*!
+   * @brief Integration factor of the stress of F_bar = alpha F
+   *
+   * The Cauchy stress of F_bar acts on J dV, so alpha^2 S_bar : dE is scaled by
+   * J / det(F_bar) = alpha^(-dim), i.e., by alpha^(2 - dim) in total.
+   *
+   * @tparam dim : Dimension of the element
+   * @param integration_factor (in) : Integration factor of the Gauss point
+   * @param fbar_factor (in) : F-bar factor alpha
+   * @return Integration factor of the stress term
+   */
+  template <unsigned dim>
+  inline double fbar_stress_integration_factor(
+      const double integration_factor, const double fbar_factor)
+  {
+    if constexpr (dim == 3)
+      return integration_factor / fbar_factor;
+    else
+      return integration_factor;
   }
 
   /*!
@@ -78,7 +103,6 @@ namespace Discret::Elements
           Core::FE::num_nodes(celltype)>& shape_function_derivs_centroid,
       const Discret::Elements::SpatialMaterialMapping<celltype>& spatial_material_mapping,
       const Discret::Elements::SpatialMaterialMapping<celltype>& spatial_material_mapping_centroid)
-    requires(Core::FE::dim<celltype> == 3)
   {
     // inverse deformation gradient at centroid
     Core::LinAlg::Tensor<double, Core::FE::dim<celltype>, Core::FE::dim<celltype>>
@@ -137,13 +161,16 @@ namespace Discret::Elements
     Core::LinAlg::SymmetricTensor<double, Core::FE::dim<celltype>, Core::FE::dim<celltype>> ccg =
         Core::LinAlg::ddot(stress_bar.cmat_, cauchyGreen);
 
-    // auxiliary integrated stress_bar
+    // derivatives of alpha^2 S_bar and of the integration factor alpha^(2 - dim) (see
+    // fbar_stress_integration_factor()) with respect to alpha, with d alpha = alpha / dim * Hop du
+    constexpr double dim = Core::FE::dim<celltype>;
+    const double stress_integration_factor =
+        fbar_stress_integration_factor<Core::FE::dim<celltype>>(integration_fac, f_bar_factor);
     Core::LinAlg::Matrix<num_dof_per_ele, 1> bopccg(Core::LinAlg::Initialization::uninitialized);
-    bopccg.multiply_tn(
-        integration_fac * f_bar_factor / 3.0, Bop, Core::LinAlg::make_stress_like_voigt_view(ccg));
-
+    bopccg.multiply_tn(stress_integration_factor * f_bar_factor * f_bar_factor / dim, Bop,
+        Core::LinAlg::make_stress_like_voigt_view(ccg));
     Core::LinAlg::Matrix<num_dof_per_ele, 1> bops(Core::LinAlg::Initialization::uninitialized);
-    bops.multiply_tn(-integration_fac / f_bar_factor / 3.0, Bop,
+    bops.multiply_tn((2.0 - dim) / dim * stress_integration_factor, Bop,
         Core::LinAlg::make_stress_like_voigt_view(stress_bar.pk2_));
 
     for (int idof = 0; idof < num_dof_per_ele; idof++)

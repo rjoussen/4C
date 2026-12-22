@@ -170,7 +170,7 @@ namespace Discret::Elements
           evaluate_mulf_spatial_material_mapping(
               jacobian_mapping, shape_functions, element_nodes.displacements, mulf_data_gp);
 
-      const double fbar_factor = evaluate_fbar_factor(
+      const double fbar_factor = evaluate_fbar_factor<Core::FE::dim<celltype>>(
           mapping_center.spatial_material_mapping.determinant_deformation_gradient_,
           spatial_material_mapping.determinant_deformation_gradient_);
 

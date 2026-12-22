@@ -74,8 +74,8 @@ namespace Discret::Elements
       const SpatialMaterialMapping<celltype> spatial_material_mapping =
           evaluate_spatial_material_mapping(jacobian_mapping, nodal_coordinates);
 
-      // factor (detF0/detF)^1/3
-      const double fbar_factor = evaluate_fbar_factor(
+      // factor (detF0/detF)^(1/dim)
+      const double fbar_factor = evaluate_fbar_factor<Core::FE::dim<celltype>>(
           preparation_data.spatial_material_mapping_centroid.determinant_deformation_gradient_,
           spatial_material_mapping.determinant_deformation_gradient_);
 
@@ -97,7 +97,7 @@ namespace Discret::Elements
             return linearization;
           });
 
-      // deformation gradient F_bar and resulting strains: F_bar = (detF_0/detF)^1/3 F
+      // deformation gradient F_bar and resulting strains: F_bar = (detF_0/detF)^(1/dim) F
       const SpatialMaterialMapping<celltype> spatial_material_mapping_bar =
           evaluate_spatial_material_mapping(jacobian_mapping, nodal_coordinates, fbar_factor);
 
@@ -162,8 +162,10 @@ namespace Discret::Elements
         Core::LinAlg::Matrix<Core::FE::num_nodes(celltype) * Core::FE::dim<celltype>, 1>&
             force_vector)
     {
-      Discret::Elements::add_internal_force_vector(
-          linearization.Bop, stress, integration_factor / linearization.fbar_factor, force_vector);
+      Discret::Elements::add_internal_force_vector(linearization.Bop, stress,
+          fbar_stress_integration_factor<Core::FE::dim<celltype>>(
+              integration_factor, linearization.fbar_factor),
+          force_vector);
     }
 
     static void add_stiffness_matrix(const JacobianMapping<celltype>& jacobian_mapping,
@@ -175,10 +177,15 @@ namespace Discret::Elements
         Core::LinAlg::Matrix<Core::FE::num_nodes(celltype) * Core::FE::dim<celltype>,
             Core::FE::num_nodes(celltype) * Core::FE::dim<celltype>>& stiffness_matrix)
     {
+      // alpha^2 of d E_bar = alpha^2 d E + ... times the integration factor of the stress
+      const double stress_integration_factor =
+          fbar_stress_integration_factor<Core::FE::dim<celltype>>(
+              integration_factor, linearization.fbar_factor);
       Discret::Elements::add_elastic_stiffness_matrix(linearization.Bop, stress,
-          integration_factor * linearization.fbar_factor, stiffness_matrix);
-      Discret::Elements::add_geometric_stiffness_matrix(jacobian_mapping, stress.pk2_,
-          integration_factor / linearization.fbar_factor, stiffness_matrix);
+          stress_integration_factor * linearization.fbar_factor * linearization.fbar_factor,
+          stiffness_matrix);
+      Discret::Elements::add_geometric_stiffness_matrix(
+          jacobian_mapping, stress.pk2_, stress_integration_factor, stiffness_matrix);
 
       // additional stiffness matrix needed for fbar method
       add_fbar_stiffness_matrix(linearization.Bop, linearization.Hop, linearization.fbar_factor,

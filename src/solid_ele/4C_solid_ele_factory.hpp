@@ -56,8 +56,11 @@ namespace Discret::Elements
         Core::FE::apply_celltype_sequence<DisplacementBasedLinearKinematicsSolidIntegrator,
             ImplementedSolidCellTypes<dim>>;
 
+    template <unsigned dim>
     using FbarEvaluators = Core::FE::apply_celltype_sequence<FBarSolidIntegrator,
-        Core::FE::CelltypeSequence<Core::FE::CellType::hex8, Core::FE::CellType::pyramid5>>;
+        std::conditional_t<dim == 3,
+            Core::FE::CelltypeSequence<Core::FE::CellType::hex8, Core::FE::CellType::pyramid5>,
+            Core::FE::CelltypeSequence<Core::FE::CellType::quad4>>>;
 
     template <unsigned dim>
     using EASEvaluators = std::conditional_t<dim == 3,
@@ -92,10 +95,12 @@ namespace Discret::Elements
     template <unsigned dim>
     using SolidEvaluators = std::conditional_t<dim == 3,
         Core::FE::Join<DisplacementBasedEvaluators<dim>,
-            DisplacementBasedLinearKinematicsEvaluators<dim>, FbarEvaluators, EASEvaluators<dim>,
-            MulfEvaluators, FBarMulfEvaluators, SolidShellEvaluators, SolidShellEasEvaluators>,
+            DisplacementBasedLinearKinematicsEvaluators<dim>, FbarEvaluators<dim>,
+            EASEvaluators<dim>, MulfEvaluators, FBarMulfEvaluators, SolidShellEvaluators,
+            SolidShellEasEvaluators>,
         Core::FE::Join<DisplacementBasedEvaluators<dim>,
-            DisplacementBasedLinearKinematicsEvaluators<dim>, EASEvaluators<dim>>>;
+            DisplacementBasedLinearKinematicsEvaluators<dim>, FbarEvaluators<dim>,
+            EASEvaluators<dim>>>;
   }  // namespace Internal
 
   template <unsigned dim>
