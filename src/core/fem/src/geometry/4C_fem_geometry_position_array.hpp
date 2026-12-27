@@ -14,12 +14,28 @@
 #include "4C_fem_general_element.hpp"
 #include "4C_fem_general_node.hpp"
 #include "4C_fem_general_utils_local_connectivity_matrices.hpp"
+#include "4C_linalg_fixedsizematrix.hpp"
 #include "4C_linalg_serialdensematrix.hpp"
+
+#include <algorithm>
 
 FOUR_C_NAMESPACE_OPEN
 
 namespace Core::Geo
 {
+  /*!
+   * @brief Reference position of a node, zero beyond the dimension of the problem
+   *
+   * @param node Node
+   * @return Position
+   */
+  inline Core::LinAlg::Matrix<3, 1> node_position(const Core::Nodes::Node& node)
+  {
+    Core::LinAlg::Matrix<3, 1> x(Core::LinAlg::Initialization::zero);
+    std::ranges::copy(node.x(), x.data());
+    return x;
+  }
+
   /*!
    * a common task is to get an array of the positions of all nodes of this element
    *

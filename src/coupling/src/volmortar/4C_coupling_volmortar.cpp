@@ -17,6 +17,7 @@
 #include "4C_fem_discretization.hpp"
 #include "4C_fem_dofset_predefineddofnumber.hpp"
 #include "4C_fem_geometry_convex_hull.hpp"
+#include "4C_fem_geometry_element_coordtrafo.hpp"
 #include "4C_fem_geometry_searchtree.hpp"
 #include "4C_fem_geometry_searchtree_service.hpp"
 #include "4C_linalg_mapextractor.hpp"
@@ -25,7 +26,6 @@
 #include "4C_linalg_utils_sparse_algebra_math.hpp"
 #include "4C_linear_solver_method.hpp"
 #include "4C_linear_solver_method_linalg.hpp"
-#include "4C_mortar_calc_utils.hpp"
 #include "4C_mortar_coupling3d.hpp"
 #include "4C_mortar_element.hpp"
 #include "4C_mortar_utils.hpp"
@@ -1719,71 +1719,17 @@ void Coupling::VolMortar::VolMortarCoupl::perform_cut(
 bool Coupling::VolMortar::VolMortarCoupl::check_ele_integration(
     Core::Elements::Element& source_ele, Core::Elements::Element& target_ele)
 {
-  bool integrateele = true;
-  bool converged = false;
-
-  double xi[3] = {0.0, 0.0, 0.0};
-  double xgl[3] = {0.0, 0.0, 0.0};
-
-  //--------------------------------------------------------
-  // 1. all source nodes within with target ele ?
+  // all source nodes within the target element?
   for (int u = 0; u < source_ele.num_node(); ++u)
   {
-    xgl[0] = source_ele.nodes()[u]->x()[0];
-    xgl[1] = source_ele.nodes()[u]->x()[1];
-    xgl[2] = source_ele.nodes()[u]->x()[2];
+    const auto xi = Core::Geo::reference_to_volume_element_coordinates(
+        target_ele, Core::Geo::node_position(*source_ele.nodes()[u]));
 
-    // global to local:
-    if (target_ele.shape() == Core::FE::CellType::hex8)
-      Mortar::Utils::global_to_local<Core::FE::CellType::hex8>(target_ele, xgl, xi, converged);
-    else if (target_ele.shape() == Core::FE::CellType::hex20)
-      Mortar::Utils::global_to_local<Core::FE::CellType::hex20>(target_ele, xgl, xi, converged);
-    else if (target_ele.shape() == Core::FE::CellType::hex27)
-      Mortar::Utils::global_to_local<Core::FE::CellType::hex27>(target_ele, xgl, xi, converged);
-    else if (target_ele.shape() == Core::FE::CellType::tet4)
-      Mortar::Utils::global_to_local<Core::FE::CellType::tet4>(target_ele, xgl, xi, converged);
-    else if (target_ele.shape() == Core::FE::CellType::tet10)
-      Mortar::Utils::global_to_local<Core::FE::CellType::tet10>(target_ele, xgl, xi, converged);
-    else if (target_ele.shape() == Core::FE::CellType::pyramid5)
-      Mortar::Utils::global_to_local<Core::FE::CellType::pyramid5>(target_ele, xgl, xi, converged);
-    else
-      FOUR_C_THROW("ERROR: Shape function not supported!");
-
-    if (converged == true)
-    {
-      if (target_ele.shape() == Core::FE::CellType::hex8 or
-          target_ele.shape() == Core::FE::CellType::hex20 or
-          target_ele.shape() == Core::FE::CellType::hex27)
-      {
-        if (xi[0] > -1.0 - VOLMORTARELETOL and xi[0] < 1.0 + VOLMORTARELETOL and
-            xi[1] > -1.0 - VOLMORTARELETOL and xi[1] < 1.0 + VOLMORTARELETOL and
-            xi[2] > -1.0 - VOLMORTARELETOL and xi[2] < 1.0 + VOLMORTARELETOL)
-          integrateele = true;
-        else
-          return false;
-      }
-      else if (target_ele.shape() == Core::FE::CellType::tet4 or
-               target_ele.shape() == Core::FE::CellType::tet10)
-      {
-        if (xi[0] > 0.0 - VOLMORTARELETOL and xi[0] < 1.0 + VOLMORTARELETOL and
-            xi[1] > 0.0 - VOLMORTARELETOL and xi[1] < 1.0 + VOLMORTARELETOL and
-            xi[2] > 0.0 - VOLMORTARELETOL and xi[2] < 1.0 + VOLMORTARELETOL and
-            (xi[0] + xi[1] + xi[2]) < 1.0 + 3 * VOLMORTARELETOL)
-          integrateele = true;
-        else
-          return false;
-      }
-      else
-        FOUR_C_THROW("ERROR: Element type not supported!");
-    }
-    else
-    {
-      //      std::cout << "!!! GLOBAL TO LOCAL NOT CONVERGED !!!" << std::endl;
+    if (!xi or Core::Geo::parameter_space_violation(*xi, target_ele.shape()) >= VOLMORTARELETOL)
       return false;
-    }
   }
 
-  return integrateele;
+  return true;
 }
 
 /*----------------------------------------------------------------------*
@@ -1792,10 +1738,6 @@ bool Coupling::VolMortar::VolMortarCoupl::check_ele_integration(
 bool Coupling::VolMortar::VolMortarCoupl::check_cut(
     Core::Elements::Element& source_ele, Core::Elements::Element& target_ele)
 {
-  double xi[3] = {0.0, 0.0, 0.0};
-  double xgl[3] = {0.0, 0.0, 0.0};
-  bool converged = false;
-
   {
     //--------------------------------------------------------
     // 1. check if all nodes are outside a parameter space surface
@@ -1812,48 +1754,30 @@ bool Coupling::VolMortar::VolMortarCoupl::check_cut(
 
     for (int u = 0; u < target_ele.num_node(); ++u)
     {
-      xgl[0] = target_ele.nodes()[u]->x()[0];
-      xgl[1] = target_ele.nodes()[u]->x()[1];
-      xgl[2] = target_ele.nodes()[u]->x()[2];
+      const auto xi = Core::Geo::reference_to_volume_element_coordinates(
+          source_ele, Core::Geo::node_position(*target_ele.nodes()[u]));
 
-      // global to local:
-      if (source_ele.shape() == Core::FE::CellType::hex8)
-        Mortar::Utils::global_to_local<Core::FE::CellType::hex8>(source_ele, xgl, xi, converged);
-      else if (source_ele.shape() == Core::FE::CellType::hex20)
-        Mortar::Utils::global_to_local<Core::FE::CellType::hex20>(source_ele, xgl, xi, converged);
-      else if (source_ele.shape() == Core::FE::CellType::hex27)
-        Mortar::Utils::global_to_local<Core::FE::CellType::hex27>(source_ele, xgl, xi, converged);
-      else if (source_ele.shape() == Core::FE::CellType::tet4)
-        Mortar::Utils::global_to_local<Core::FE::CellType::tet4>(source_ele, xgl, xi, converged);
-      else if (source_ele.shape() == Core::FE::CellType::tet10)
-        Mortar::Utils::global_to_local<Core::FE::CellType::tet10>(source_ele, xgl, xi, converged);
-      else if (source_ele.shape() == Core::FE::CellType::pyramid5)
-        Mortar::Utils::global_to_local<Core::FE::CellType::pyramid5>(
-            source_ele, xgl, xi, converged);
-      else
-        FOUR_C_THROW("ERROR: Shape function not supported!");
-
-      if (converged == true)
+      if (xi)
       {
         if (source_ele.shape() == Core::FE::CellType::hex8 or
             source_ele.shape() == Core::FE::CellType::hex20 or
             source_ele.shape() == Core::FE::CellType::hex27)
         {
-          if (xi[0] > -1.0 + VOLMORTARCUTTOL) xi0 = true;
-          if (xi[1] > -1.0 + VOLMORTARCUTTOL) xi1 = true;
-          if (xi[2] > -1.0 + VOLMORTARCUTTOL) xi2 = true;
+          if ((*xi)(0) > -1.0 + VOLMORTARCUTTOL) xi0 = true;
+          if ((*xi)(1) > -1.0 + VOLMORTARCUTTOL) xi1 = true;
+          if ((*xi)(2) > -1.0 + VOLMORTARCUTTOL) xi2 = true;
 
-          if (xi[0] < 1.0 - VOLMORTARCUTTOL) xi0n = true;
-          if (xi[1] < 1.0 - VOLMORTARCUTTOL) xi1n = true;
-          if (xi[2] < 1.0 - VOLMORTARCUTTOL) xi2n = true;
+          if ((*xi)(0) < 1.0 - VOLMORTARCUTTOL) xi0n = true;
+          if ((*xi)(1) < 1.0 - VOLMORTARCUTTOL) xi1n = true;
+          if ((*xi)(2) < 1.0 - VOLMORTARCUTTOL) xi2n = true;
         }
         else if (source_ele.shape() == Core::FE::CellType::tet4 or
                  source_ele.shape() == Core::FE::CellType::tet10)
         {
-          if (xi[0] > 0.0 + VOLMORTARCUTTOL) xi0 = true;
-          if (xi[1] > 0.0 + VOLMORTARCUTTOL) xi1 = true;
-          if (xi[2] > 0.0 + VOLMORTARCUTTOL) xi2 = true;
-          if ((xi[0] + xi[1] + xi[2]) < 1.0 - 3.0 * VOLMORTARCUTTOL) all = true;
+          if ((*xi)(0) > 0.0 + VOLMORTARCUTTOL) xi0 = true;
+          if ((*xi)(1) > 0.0 + VOLMORTARCUTTOL) xi1 = true;
+          if ((*xi)(2) > 0.0 + VOLMORTARCUTTOL) xi2 = true;
+          if (((*xi)(0) + (*xi)(1) + (*xi)(2)) < 1.0 - 3.0 * VOLMORTARCUTTOL) all = true;
         }
         else
           FOUR_C_THROW("ERROR: Element not supported!");
@@ -1890,49 +1814,31 @@ bool Coupling::VolMortar::VolMortarCoupl::check_cut(
 
     for (int u = 0; u < source_ele.num_node(); ++u)
     {
-      xgl[0] = source_ele.nodes()[u]->x()[0];
-      xgl[1] = source_ele.nodes()[u]->x()[1];
-      xgl[2] = source_ele.nodes()[u]->x()[2];
+      const auto xi = Core::Geo::reference_to_volume_element_coordinates(
+          target_ele, Core::Geo::node_position(*source_ele.nodes()[u]));
 
-      // global to local:
-      if (target_ele.shape() == Core::FE::CellType::hex8)
-        Mortar::Utils::global_to_local<Core::FE::CellType::hex8>(target_ele, xgl, xi, converged);
-      else if (target_ele.shape() == Core::FE::CellType::hex20)
-        Mortar::Utils::global_to_local<Core::FE::CellType::hex20>(target_ele, xgl, xi, converged);
-      else if (target_ele.shape() == Core::FE::CellType::hex27)
-        Mortar::Utils::global_to_local<Core::FE::CellType::hex27>(target_ele, xgl, xi, converged);
-      else if (target_ele.shape() == Core::FE::CellType::tet4)
-        Mortar::Utils::global_to_local<Core::FE::CellType::tet4>(target_ele, xgl, xi, converged);
-      else if (target_ele.shape() == Core::FE::CellType::tet10)
-        Mortar::Utils::global_to_local<Core::FE::CellType::tet10>(target_ele, xgl, xi, converged);
-      else if (target_ele.shape() == Core::FE::CellType::pyramid5)
-        Mortar::Utils::global_to_local<Core::FE::CellType::pyramid5>(
-            target_ele, xgl, xi, converged);
-      else
-        FOUR_C_THROW("ERROR: Shape function not supported!");
-
-      if (converged == true)
+      if (xi)
       {
         if (target_ele.shape() == Core::FE::CellType::hex8 or
             target_ele.shape() == Core::FE::CellType::hex20 or
             target_ele.shape() == Core::FE::CellType::hex27)
         {
-          if (xi[0] > -1.0 + VOLMORTARCUTTOL) xi0 = true;
-          if (xi[1] > -1.0 + VOLMORTARCUTTOL) xi1 = true;
-          if (xi[2] > -1.0 + VOLMORTARCUTTOL) xi2 = true;
+          if ((*xi)(0) > -1.0 + VOLMORTARCUTTOL) xi0 = true;
+          if ((*xi)(1) > -1.0 + VOLMORTARCUTTOL) xi1 = true;
+          if ((*xi)(2) > -1.0 + VOLMORTARCUTTOL) xi2 = true;
 
-          if (xi[0] < 1.0 - VOLMORTARCUTTOL) xi0n = true;
-          if (xi[1] < 1.0 - VOLMORTARCUTTOL) xi1n = true;
-          if (xi[2] < 1.0 - VOLMORTARCUTTOL) xi2n = true;
+          if ((*xi)(0) < 1.0 - VOLMORTARCUTTOL) xi0n = true;
+          if ((*xi)(1) < 1.0 - VOLMORTARCUTTOL) xi1n = true;
+          if ((*xi)(2) < 1.0 - VOLMORTARCUTTOL) xi2n = true;
         }
 
         else if (target_ele.shape() == Core::FE::CellType::tet4 or
                  target_ele.shape() == Core::FE::CellType::tet10)
         {
-          if (xi[0] > 0.0 + VOLMORTARCUTTOL) xi0 = true;
-          if (xi[1] > 0.0 + VOLMORTARCUTTOL) xi1 = true;
-          if (xi[2] > 0.0 + VOLMORTARCUTTOL) xi2 = true;
-          if ((xi[0] + xi[1] + xi[2]) < 1.0 - 3.0 * VOLMORTARCUTTOL) all = true;
+          if ((*xi)(0) > 0.0 + VOLMORTARCUTTOL) xi0 = true;
+          if ((*xi)(1) > 0.0 + VOLMORTARCUTTOL) xi1 = true;
+          if ((*xi)(2) > 0.0 + VOLMORTARCUTTOL) xi2 = true;
+          if (((*xi)(0) + (*xi)(1) + (*xi)(2)) < 1.0 - 3.0 * VOLMORTARCUTTOL) all = true;
         }
         else
           FOUR_C_THROW("ERROR: Element not supported!");
@@ -1958,96 +1864,22 @@ bool Coupling::VolMortar::VolMortarCoupl::check_cut(
   // 3. target nodes within source parameter space?
   for (int u = 0; u < target_ele.num_node(); ++u)
   {
-    xgl[0] = target_ele.nodes()[u]->x()[0];
-    xgl[1] = target_ele.nodes()[u]->x()[1];
-    xgl[2] = target_ele.nodes()[u]->x()[2];
+    const auto xi = Core::Geo::reference_to_volume_element_coordinates(
+        source_ele, Core::Geo::node_position(*target_ele.nodes()[u]));
 
-    // global to local:
-    if (source_ele.shape() == Core::FE::CellType::hex8)
-      Mortar::Utils::global_to_local<Core::FE::CellType::hex8>(source_ele, xgl, xi, converged);
-    else if (source_ele.shape() == Core::FE::CellType::hex20)
-      Mortar::Utils::global_to_local<Core::FE::CellType::hex20>(source_ele, xgl, xi, converged);
-    else if (source_ele.shape() == Core::FE::CellType::hex27)
-      Mortar::Utils::global_to_local<Core::FE::CellType::hex27>(source_ele, xgl, xi, converged);
-    else if (source_ele.shape() == Core::FE::CellType::tet4)
-      Mortar::Utils::global_to_local<Core::FE::CellType::tet4>(source_ele, xgl, xi, converged);
-    else if (source_ele.shape() == Core::FE::CellType::tet10)
-      Mortar::Utils::global_to_local<Core::FE::CellType::tet10>(source_ele, xgl, xi, converged);
-    else if (source_ele.shape() == Core::FE::CellType::pyramid5)
-      Mortar::Utils::global_to_local<Core::FE::CellType::pyramid5>(source_ele, xgl, xi, converged);
-    else
-      FOUR_C_THROW("ERROR: Shape function not supported!");
-
-    if (converged == true)
-    {
-      if (source_ele.shape() == Core::FE::CellType::hex8 or
-          source_ele.shape() == Core::FE::CellType::hex20 or
-          source_ele.shape() == Core::FE::CellType::hex27)
-      {
-        if (abs(xi[0]) < 1.0 - VOLMORTARCUT2TOL and abs(xi[1]) < 1.0 - VOLMORTARCUT2TOL and
-            abs(xi[2]) < 1.0 - VOLMORTARCUT2TOL)
-          return true;
-      }
-      else if (source_ele.shape() == Core::FE::CellType::tet4 or
-               source_ele.shape() == Core::FE::CellType::tet10)
-      {
-        if (xi[0] > 0.0 + VOLMORTARCUT2TOL and xi[0] < 1.0 - VOLMORTARCUT2TOL and
-            xi[1] > 0.0 + VOLMORTARCUT2TOL and xi[1] < 1.0 - VOLMORTARCUT2TOL and
-            xi[2] > 0.0 + VOLMORTARCUT2TOL and xi[2] < 1.0 - VOLMORTARCUT2TOL and
-            (xi[0] + xi[1] + xi[2]) < 1.0 - 3.0 * VOLMORTARCUT2TOL)
-          return true;
-      }
-      else
-        FOUR_C_THROW("ERROR: Element not supported!");
-    }
+    if (xi and Core::Geo::parameter_space_violation(*xi, source_ele.shape()) < -VOLMORTARCUT2TOL)
+      return true;
   }
 
   //--------------------------------------------------------
   // 4. source nodes within target parameter space?
   for (int u = 0; u < source_ele.num_node(); ++u)
   {
-    xgl[0] = source_ele.nodes()[u]->x()[0];
-    xgl[1] = source_ele.nodes()[u]->x()[1];
-    xgl[2] = source_ele.nodes()[u]->x()[2];
+    const auto xi = Core::Geo::reference_to_volume_element_coordinates(
+        target_ele, Core::Geo::node_position(*source_ele.nodes()[u]));
 
-    // global to local:
-    if (target_ele.shape() == Core::FE::CellType::hex8)
-      Mortar::Utils::global_to_local<Core::FE::CellType::hex8>(target_ele, xgl, xi, converged);
-    else if (target_ele.shape() == Core::FE::CellType::hex20)
-      Mortar::Utils::global_to_local<Core::FE::CellType::hex20>(target_ele, xgl, xi, converged);
-    else if (target_ele.shape() == Core::FE::CellType::hex27)
-      Mortar::Utils::global_to_local<Core::FE::CellType::hex27>(target_ele, xgl, xi, converged);
-    else if (target_ele.shape() == Core::FE::CellType::tet4)
-      Mortar::Utils::global_to_local<Core::FE::CellType::tet4>(target_ele, xgl, xi, converged);
-    else if (target_ele.shape() == Core::FE::CellType::tet10)
-      Mortar::Utils::global_to_local<Core::FE::CellType::tet10>(target_ele, xgl, xi, converged);
-    else if (target_ele.shape() == Core::FE::CellType::pyramid5)
-      Mortar::Utils::global_to_local<Core::FE::CellType::pyramid5>(target_ele, xgl, xi, converged);
-    else
-      FOUR_C_THROW("ERROR: Shape function not supported!");
-
-    if (converged == true)
-    {
-      if (target_ele.shape() == Core::FE::CellType::hex8 or
-          target_ele.shape() == Core::FE::CellType::hex20 or
-          target_ele.shape() == Core::FE::CellType::hex27)
-      {
-        if (abs(xi[0]) < 1.0 - VOLMORTARCUT2TOL and abs(xi[1]) < 1.0 - VOLMORTARCUT2TOL and
-            abs(xi[2]) < 1.0 - VOLMORTARCUT2TOL)
-          return true;
-      }
-      else if (target_ele.shape() == Core::FE::CellType::tet4 or
-               target_ele.shape() == Core::FE::CellType::tet10)
-      {
-        if (xi[0] > 0.0 + VOLMORTARCUT2TOL and xi[0] < 1.0 - VOLMORTARCUT2TOL and
-            xi[1] > 0.0 + VOLMORTARCUT2TOL and xi[1] < 1.0 - VOLMORTARCUT2TOL and
-            xi[2] > 0.0 + VOLMORTARCUT2TOL and xi[2] < 1.0 - VOLMORTARCUT2TOL and
-            (xi[0] + xi[1] + xi[2]) < 1.0 - 3.0 * VOLMORTARCUT2TOL)
-          return true;
-      }
-      else
-        FOUR_C_THROW("ERROR: Element not supported!");
-    }
+    if (xi and Core::Geo::parameter_space_violation(*xi, target_ele.shape()) < -VOLMORTARCUT2TOL)
+      return true;
   }
 
   return false;

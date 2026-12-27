@@ -16,6 +16,7 @@
 #include "4C_fem_general_utils_interpolation.hpp"
 #include "4C_fem_general_utils_local_connectivity_matrices.hpp"
 #include "4C_fem_geometry_intersection_math.hpp"
+#include "4C_fem_geometry_position_array.hpp"
 #include "4C_linalg_gauss.hpp"
 #include "4C_utils_local_newton.hpp"
 
@@ -42,7 +43,7 @@ namespace Core::Geo
       const M& xyze, const V& xsi, Core::LinAlg::Matrix<prob_dim, 1>& x)
   {
     const int numNodes = Core::FE::num_nodes(distype);
-    static Core::LinAlg::Matrix<numNodes, 1> funct;
+    Core::LinAlg::Matrix<numNodes, 1> funct;
 
     Core::FE::shape_function<distype>(xsi, funct);
 
@@ -258,6 +259,67 @@ namespace Core::Geo
   }
 
   /*!
+   * @brief Reference position of a point given in element coordinates of an element of the
+   * dimension of the space
+   *
+   * @param element Element of cell type @p celltype
+   * @param xi Element coordinates (at least the dimension of the element)
+   * @return Position, zero beyond the element dimension
+   */
+  template <FE::CellType celltype, class V>
+  [[nodiscard]] Core::LinAlg::Matrix<3, 1> element_to_reference_coordinates(
+      const Core::Elements::Element& element, const V& xi)
+  {
+    Core::LinAlg::Matrix<3, Core::FE::num_nodes(celltype)> xyze;
+    fill_initial_position_array<celltype, Core::FE::dim<celltype>>(&element, xyze);
+    Core::LinAlg::Matrix<3, 1> x;
+    element_to_current_coordinates_t<celltype>(xyze, xi, x);
+    return x;
+  }
+
+  /*!
+   * @brief Element coordinates of a point in an element of the dimension of the space, from the
+   * reference positions of its nodes
+   *
+   * @param element Element of cell type @p celltype
+   * @param x Position in reference coordinates, zero beyond the element dimension
+   * @return Element coordinates, std::nullopt if Newton did not converge
+   */
+  template <FE::CellType celltype>
+  [[nodiscard]] std::optional<Core::LinAlg::Matrix<Core::FE::dim<celltype>, 1>>
+  reference_to_volume_element_coordinates(
+      const Core::Elements::Element& element, const Core::LinAlg::Matrix<3, 1>& x)
+  {
+    Core::LinAlg::Matrix<3, Core::FE::num_nodes(celltype)> xyze;
+    fill_initial_position_array<celltype, Core::FE::dim<celltype>>(&element, xyze);
+    return current_to_volume_element_coordinates<celltype>(xyze, x);
+  }
+
+  /*!
+   * @brief Element coordinates of a point in an element of the dimension of the space, from the
+   * reference positions of its nodes
+   *
+   * @param element Element with a Lagrange cell type
+   * @param x Position in reference coordinates, zero beyond the element dimension
+   * @return Element coordinates (zero beyond the element dimension), std::nullopt if Newton did
+   * not converge
+   */
+  [[nodiscard]] inline std::optional<Core::LinAlg::Matrix<3, 1>>
+  reference_to_volume_element_coordinates(
+      const Core::Elements::Element& element, const Core::LinAlg::Matrix<3, 1>& x)
+  {
+    return Core::FE::cell_type_switch<Core::FE::LagrangeCellTypes>(element.shape(),
+        [&](auto celltype_t) -> std::optional<Core::LinAlg::Matrix<3, 1>>
+        {
+          const auto xi = reference_to_volume_element_coordinates<celltype_t()>(element, x);
+          if (!xi) return std::nullopt;
+          Core::LinAlg::Matrix<3, 1> xi_3d(Core::LinAlg::Initialization::zero);
+          for (unsigned d = 0; d < Core::FE::dim<celltype_t()>; ++d) xi_3d(d) = (*xi)(d);
+          return xi_3d;
+        });
+  }
+
+  /*!
   \brief  updates the 3x2 Jacobian matrix for the computation of the
           surface element coordinates for a point in physical coordinates
   \param Jacobi               (in) :  Jacobi
@@ -296,7 +358,7 @@ namespace Core::Geo
       const M& xyze_surfaceElement)
   {
     const int numNodes = Core::FE::num_nodes(distype);
-    static Core::LinAlg::Matrix<numNodes, 1> funct;
+    Core::LinAlg::Matrix<numNodes, 1> funct;
     Core::FE::shape_function_2d(funct, xsi(0), xsi(1), distype);
 
     F.clear();

@@ -43,11 +43,6 @@ namespace Coupling::VolMortar
     );
 
     template <Core::FE::CellType distype>
-    bool local_to_global(const Core::Elements::Element& ele,  ///< element which is considered
-        const double* xi,                                     ///< para. coordinates
-        double* globcoord);
-
-    template <Core::FE::CellType distype>
     double jacobian(const double* xi,         ///< para. coordinates
         const Core::Elements::Element& ele);  ///< element which is considered
 
@@ -1760,45 +1755,6 @@ namespace Coupling::VolMortar
       return;
     }
 
-
-    /*----------------------------------------------------------------------*
-     |  Get global coords for given local coords (ref pos)       farah 01/14|
-     *----------------------------------------------------------------------*/
-    template <Core::FE::CellType distype>
-    bool local_to_global(const Core::Elements::Element& ele, const double* xi, double* globcoord)
-    {
-      // check input
-      if (!xi) FOUR_C_THROW("ERROR: local_to_global called with xi=nullptr");
-      if (!globcoord) FOUR_C_THROW("ERROR: local_to_global called with globcoord=nullptr");
-      if (Core::FE::is_nurbs<distype>)
-        FOUR_C_THROW("ERROR: Lagr. local_to_global called for NURBS!");
-
-      static constexpr int n = Core::FE::num_nodes(distype);
-      static constexpr int ndim = Core::FE::dim<distype>;
-
-      const Core::Nodes::Node* const* mynodes = ele.nodes();
-      if (!mynodes) FOUR_C_THROW("ERROR: local_to_global: Null pointer!");
-
-      for (int i = 0; i < ndim; ++i) globcoord[i] = 0.0;
-
-      Core::LinAlg::Matrix<n, 1> val;
-      Core::LinAlg::Matrix<ndim, n> coord;
-
-      shape_function<distype>(val, xi);
-
-      for (int i = 0; i < n; ++i)
-      {
-        for (int j = 0; j < ndim; ++j)
-        {
-          coord(j, i) = mynodes[i]->x()[j];
-
-          // use shape function values for interpolation
-          globcoord[j] += val(i) * coord(j, i);
-        }
-      }
-
-      return true;
-    };
 
     /*----------------------------------------------------------------------*
      |  evaluate shapes                                          farah 09/14|

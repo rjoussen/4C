@@ -13,15 +13,21 @@
 #include "4C_coupling_volmortar_shape.hpp"
 #include "4C_fem_discretization.hpp"
 #include "4C_fem_general_utils_integration.hpp"
+#include "4C_fem_geometry_element_coordtrafo.hpp"
 #include "4C_linalg_serialdensematrix.hpp"
 #include "4C_linalg_serialdensevector.hpp"
 #include "4C_linalg_sparsematrix.hpp"
-#include "4C_mortar_calc_utils.hpp"
 #include "4C_mortar_coupling3d_classes.hpp"
 
 #include <Teuchos_StandardParameterEntryValidators.hpp>
 
 FOUR_C_NAMESPACE_OPEN
+
+namespace
+{
+  //! allowed Core::Geo::parameter_space_violation() of points inside an element
+  constexpr double parameter_space_tolerance = 1.0e-5;
+}  // namespace
 
 
 /*----------------------------------------------------------------------*
@@ -269,28 +275,28 @@ void Coupling::VolMortar::VolMortarIntegratorEleBased<distype_source>::integrate
   for (int gp = 0; gp < ngp_; ++gp)
   {
     // coordinates and weight
-    double eta[3] = {coords_(gp, 0), coords_(gp, 1), 0.0};
-
-    if (ndim_ == 3) eta[2] = coords_(gp, 2);
+    Core::LinAlg::Matrix<3, 1> eta(Core::LinAlg::Initialization::zero);
+    for (int d = 0; d < ndim_; ++d) eta(d) = coords_(gp, d);
 
     double wgt = weights_[gp];
     double jac = 0.0;
-    double globgp[3] = {0.0, 0.0, 0.0};
+    Core::LinAlg::Matrix<3, 1> globgp(Core::LinAlg::Initialization::zero);
 
     // quantities for eval. outside gp
     double gpdist = 1.0e12;
     int gpid = -1;  // no converged candidate yet
-    double AuxXi[3] = {0.0, 0.0, 0.0};
+    Core::LinAlg::Matrix<3, 1> AuxXi(Core::LinAlg::Initialization::zero);
 
     // evaluate the integration cell Jacobian
-    jac = Utils::jacobian<distype_source>(eta, source_ele);
+    jac = Utils::jacobian<distype_source>(eta.data(), source_ele);
 
     // get global Gauss point coordinates
-    Utils::local_to_global<distype_source>(source_ele, eta, globgp);
+    globgp = Core::Geo::element_to_reference_coordinates<distype_source>(source_ele, eta);
 
     // map gp into A and B para space
-    double Axi[3] = {0.0, 0.0, 0.0};
-    Mortar::Utils::global_to_local<distype_source>(source_ele, globgp, Axi);
+    const auto Axi =
+        Core::Geo::reference_to_volume_element_coordinates<distype_source>(source_ele, globgp);
+    FOUR_C_ASSERT_ALWAYS(Axi, "Evaluation of element coordinates not converged!");
 
     // loop over beles
     for (int found = 0; found < (int)foundeles.size(); ++found)
@@ -309,40 +315,40 @@ void Coupling::VolMortar::VolMortarIntegratorEleBased<distype_source>::integrate
         case Core::FE::CellType::tri3:
         {
           proj = vol_mortar_ele_based_gp<distype_source, Core::FE::CellType::tri3>(source_ele, Bele,
-              foundeles, found, gpid, jac, wgt, gpdist, Axi, AuxXi, globgp, dualquad_, shape_, D, M,
-              Adis, Bdis, dofseta, dofsetb, PAB_dofrowmap, PAB_dofcolmap);
+              foundeles, found, gpid, jac, wgt, gpdist, *Axi, AuxXi, globgp, dualquad_, shape_, D,
+              M, Adis, Bdis, dofseta, dofsetb, PAB_dofrowmap, PAB_dofcolmap);
 
           break;
         }
         case Core::FE::CellType::tri6:
         {
           proj = vol_mortar_ele_based_gp<distype_source, Core::FE::CellType::tri6>(source_ele, Bele,
-              foundeles, found, gpid, jac, wgt, gpdist, Axi, AuxXi, globgp, dualquad_, shape_, D, M,
-              Adis, Bdis, dofseta, dofsetb, PAB_dofrowmap, PAB_dofcolmap);
+              foundeles, found, gpid, jac, wgt, gpdist, *Axi, AuxXi, globgp, dualquad_, shape_, D,
+              M, Adis, Bdis, dofseta, dofsetb, PAB_dofrowmap, PAB_dofcolmap);
 
           break;
         }
         case Core::FE::CellType::quad4:
         {
           proj = vol_mortar_ele_based_gp<distype_source, Core::FE::CellType::quad4>(source_ele,
-              Bele, foundeles, found, gpid, jac, wgt, gpdist, Axi, AuxXi, globgp, dualquad_, shape_,
-              D, M, Adis, Bdis, dofseta, dofsetb, PAB_dofrowmap, PAB_dofcolmap);
+              Bele, foundeles, found, gpid, jac, wgt, gpdist, *Axi, AuxXi, globgp, dualquad_,
+              shape_, D, M, Adis, Bdis, dofseta, dofsetb, PAB_dofrowmap, PAB_dofcolmap);
 
           break;
         }
         case Core::FE::CellType::quad8:
         {
           proj = vol_mortar_ele_based_gp<distype_source, Core::FE::CellType::quad8>(source_ele,
-              Bele, foundeles, found, gpid, jac, wgt, gpdist, Axi, AuxXi, globgp, dualquad_, shape_,
-              D, M, Adis, Bdis, dofseta, dofsetb, PAB_dofrowmap, PAB_dofcolmap);
+              Bele, foundeles, found, gpid, jac, wgt, gpdist, *Axi, AuxXi, globgp, dualquad_,
+              shape_, D, M, Adis, Bdis, dofseta, dofsetb, PAB_dofrowmap, PAB_dofcolmap);
 
           break;
         }
         case Core::FE::CellType::quad9:
         {
           proj = vol_mortar_ele_based_gp<distype_source, Core::FE::CellType::quad9>(source_ele,
-              Bele, foundeles, found, gpid, jac, wgt, gpdist, Axi, AuxXi, globgp, dualquad_, shape_,
-              D, M, Adis, Bdis, dofseta, dofsetb, PAB_dofrowmap, PAB_dofcolmap);
+              Bele, foundeles, found, gpid, jac, wgt, gpdist, *Axi, AuxXi, globgp, dualquad_,
+              shape_, D, M, Adis, Bdis, dofseta, dofsetb, PAB_dofrowmap, PAB_dofcolmap);
           break;
         }
         //************************************************
@@ -351,48 +357,48 @@ void Coupling::VolMortar::VolMortarIntegratorEleBased<distype_source>::integrate
         case Core::FE::CellType::hex8:
         {
           proj = vol_mortar_ele_based_gp<distype_source, Core::FE::CellType::hex8>(source_ele, Bele,
-              foundeles, found, gpid, jac, wgt, gpdist, Axi, AuxXi, globgp, dualquad_, shape_, D, M,
-              Adis, Bdis, dofseta, dofsetb, PAB_dofrowmap, PAB_dofcolmap);
+              foundeles, found, gpid, jac, wgt, gpdist, *Axi, AuxXi, globgp, dualquad_, shape_, D,
+              M, Adis, Bdis, dofseta, dofsetb, PAB_dofrowmap, PAB_dofcolmap);
 
           break;
         }
         case Core::FE::CellType::hex20:
         {
           proj = vol_mortar_ele_based_gp<distype_source, Core::FE::CellType::hex20>(source_ele,
-              Bele, foundeles, found, gpid, jac, wgt, gpdist, Axi, AuxXi, globgp, dualquad_, shape_,
-              D, M, Adis, Bdis, dofseta, dofsetb, PAB_dofrowmap, PAB_dofcolmap);
+              Bele, foundeles, found, gpid, jac, wgt, gpdist, *Axi, AuxXi, globgp, dualquad_,
+              shape_, D, M, Adis, Bdis, dofseta, dofsetb, PAB_dofrowmap, PAB_dofcolmap);
 
           break;
         }
         case Core::FE::CellType::hex27:
         {
           proj = vol_mortar_ele_based_gp<distype_source, Core::FE::CellType::hex27>(source_ele,
-              Bele, foundeles, found, gpid, jac, wgt, gpdist, Axi, AuxXi, globgp, dualquad_, shape_,
-              D, M, Adis, Bdis, dofseta, dofsetb, PAB_dofrowmap, PAB_dofcolmap);
+              Bele, foundeles, found, gpid, jac, wgt, gpdist, *Axi, AuxXi, globgp, dualquad_,
+              shape_, D, M, Adis, Bdis, dofseta, dofsetb, PAB_dofrowmap, PAB_dofcolmap);
 
           break;
         }
         case Core::FE::CellType::tet4:
         {
           proj = vol_mortar_ele_based_gp<distype_source, Core::FE::CellType::tet4>(source_ele, Bele,
-              foundeles, found, gpid, jac, wgt, gpdist, Axi, AuxXi, globgp, dualquad_, shape_, D, M,
-              Adis, Bdis, dofseta, dofsetb, PAB_dofrowmap, PAB_dofcolmap);
+              foundeles, found, gpid, jac, wgt, gpdist, *Axi, AuxXi, globgp, dualquad_, shape_, D,
+              M, Adis, Bdis, dofseta, dofsetb, PAB_dofrowmap, PAB_dofcolmap);
 
           break;
         }
         case Core::FE::CellType::tet10:
         {
           proj = vol_mortar_ele_based_gp<distype_source, Core::FE::CellType::tet10>(source_ele,
-              Bele, foundeles, found, gpid, jac, wgt, gpdist, Axi, AuxXi, globgp, dualquad_, shape_,
-              D, M, Adis, Bdis, dofseta, dofsetb, PAB_dofrowmap, PAB_dofcolmap);
+              Bele, foundeles, found, gpid, jac, wgt, gpdist, *Axi, AuxXi, globgp, dualquad_,
+              shape_, D, M, Adis, Bdis, dofseta, dofsetb, PAB_dofrowmap, PAB_dofcolmap);
 
           break;
         }
         case Core::FE::CellType::pyramid5:
         {
           proj = vol_mortar_ele_based_gp<distype_source, Core::FE::CellType::pyramid5>(source_ele,
-              Bele, foundeles, found, gpid, jac, wgt, gpdist, Axi, AuxXi, globgp, dualquad_, shape_,
-              D, M, Adis, Bdis, dofseta, dofsetb, PAB_dofrowmap, PAB_dofcolmap);
+              Bele, foundeles, found, gpid, jac, wgt, gpdist, *Axi, AuxXi, globgp, dualquad_,
+              shape_, D, M, Adis, Bdis, dofseta, dofsetb, PAB_dofrowmap, PAB_dofcolmap);
 
           break;
         }
@@ -439,8 +445,10 @@ template class Coupling::VolMortar::VolMortarIntegratorEleBased<Core::FE::CellTy
 template <Core::FE::CellType distype_source, Core::FE::CellType distype_target>
 bool Coupling::VolMortar::vol_mortar_ele_based_gp(Core::Elements::Element& source_ele,
     Core::Elements::Element* target_ele, std::vector<int>& foundeles, int& found, int& gpid,
-    double& jac, double& wgt, double& gpdist, double* Axi, double* AuxXi, double* globgp,
-    DualQuad& dq, Shapefcn& shape, Core::LinAlg::SparseMatrix& D, Core::LinAlg::SparseMatrix& M,
+    double& jac, double& wgt, double& gpdist,
+    const Core::LinAlg::Matrix<Core::FE::dim<distype_source>, 1>& Axi,
+    Core::LinAlg::Matrix<3, 1>& AuxXi, const Core::LinAlg::Matrix<3, 1>& globgp, DualQuad& dq,
+    Shapefcn& shape, Core::LinAlg::SparseMatrix& D, Core::LinAlg::SparseMatrix& M,
     const Core::FE::Discretization& Adis, const Core::FE::Discretization& Bdis, int dofseta,
     int dofsetb, const Core::LinAlg::Map& PAB_dofrowmap, const Core::LinAlg::Map& PAB_dofcolmap)
 {
@@ -455,47 +463,46 @@ bool Coupling::VolMortar::vol_mortar_ele_based_gp(Core::Elements::Element& sourc
   Core::LinAlg::Matrix<ntarget_, 1> target_val_A;
   Core::LinAlg::Matrix<nsource_, 1> lmval_A;
 
-  double Bxi[3] = {0.0, 0.0, 0.0};
-
-  bool converged = true;
-  Mortar::Utils::global_to_local<distype_target>(*target_ele, globgp, Bxi, converged);
-  if (!converged and found != ((int)foundeles.size() - 1)) return false;
+  constexpr int dim_target = Core::FE::dim<distype_target>;
+  const auto target_xi =
+      Core::Geo::reference_to_volume_element_coordinates<distype_target>(*target_ele, globgp);
+  if (!target_xi and found != ((int)foundeles.size() - 1)) return false;
 
   // save distance of gp
-  double l = sqrt(Bxi[0] * Bxi[0] + Bxi[1] * Bxi[1] + Bxi[2] * Bxi[2]);
-  if (converged and l < gpdist)
+  if (target_xi and target_xi->norm2() < gpdist)
   {
-    gpdist = l;
+    gpdist = target_xi->norm2();
     gpid = foundeles[found];
-    AuxXi[0] = Bxi[0];
-    AuxXi[1] = Bxi[1];
-    AuxXi[2] = Bxi[2];
+    AuxXi.clear();
+    for (int d = 0; d < dim_target; ++d) AuxXi(d) = (*target_xi)(d);
   }
 
   // Check parameter space mapping
-  bool proj = converged and
-              check_mapping<distype_source, distype_target>(source_ele, *target_ele, Axi, Bxi);
+  const bool proj =
+      target_xi and
+      Core::Geo::parameter_space_violation(Axi, distype_source) <= parameter_space_tolerance and
+      Core::Geo::parameter_space_violation(*target_xi, distype_target) <= parameter_space_tolerance;
 
   // if gp outside continue or eval nearest gp
-  if (!proj and (found != ((int)foundeles.size() - 1)))
-    return false;
-  else if (!proj and found == ((int)foundeles.size() - 1))
+  if (!proj and found != ((int)foundeles.size() - 1)) return false;
+  Core::LinAlg::Matrix<dim_target, 1> Bxi;
+  if (proj)
+    Bxi = *target_xi;
+  else
   {
     // Gauss point outside of the other discretization: skip, as without candidates
     if (gpid < 0) return true;
 
-    Bxi[0] = AuxXi[0];
-    Bxi[1] = AuxXi[1];
-    Bxi[2] = AuxXi[2];
+    for (int d = 0; d < dim_target; ++d) Bxi(d) = AuxXi(d);
     target_ele = Bdis.g_element(gpid);
   }
 
   // for "target" side
-  Utils::shape_function<distype_source>(source_val_A, Axi, dq);
-  Utils::shape_function<distype_target>(target_val_A, Bxi);
+  Utils::shape_function<distype_source>(source_val_A, Axi.data(), dq);
+  Utils::shape_function<distype_target>(target_val_A, Bxi.data());
 
   // evaluate Lagrange multiplier shape functions (on source element)
-  Utils::dual_shape_function<distype_source>(lmval_A, Axi, source_ele, dq);
+  Utils::dual_shape_function<distype_source>(lmval_A, Axi.data(), source_ele, dq);
 
   // compute cell D/M matrix ****************************************
   // dual shape functions
@@ -800,29 +807,37 @@ void Coupling::VolMortar::VolMortarIntegrator<distype_source, distype_target>::i
   for (int gp = 0; gp < ngp_; ++gp)
   {
     //    // coordinates and weight
-    double eta[2] = {coords_(gp, 0), coords_(gp, 1)};
+    Core::LinAlg::Matrix<2, 1> eta;
+    for (int d = 0; d < 2; ++d) eta(d) = coords_(gp, d);
     double wgt = weights_[gp];
 
     // get global Gauss point coordinates
-    double globgp[3] = {0.0, 0.0, 0.0};
-    cell.local_to_global(eta, globgp, 0);
+    Core::LinAlg::Matrix<3, 1> globgp(Core::LinAlg::Initialization::zero);
+    cell.local_to_global(eta.data(), globgp.data(), 0);
 
     // map gp into source and target para space
-    double source_xi[3] = {0.0, 0.0, 0.0};
-    double target_xi[3] = {0.0, 0.0, 0.0};
-    Mortar::Utils::global_to_local<distype_source>(source_ele, globgp, source_xi);
-    Mortar::Utils::global_to_local<distype_target>(target_ele, globgp, target_xi);
+    const auto source_xi =
+        Core::Geo::reference_to_volume_element_coordinates<distype_source>(source_ele, globgp);
+    const auto target_xi =
+        Core::Geo::reference_to_volume_element_coordinates<distype_target>(target_ele, globgp);
+    FOUR_C_ASSERT_ALWAYS(
+        source_xi and target_xi, "Evaluation of element coordinates not converged!");
 
     // Check parameter space mapping
-    bool proj = check_mapping_2d(source_ele, target_ele, source_xi, target_xi);
-    if (proj == false) FOUR_C_THROW("ERROR: Mapping failed!");
+    if (Core::Geo::parameter_space_violation(*source_xi, distype_source) > 1.0e-10 or
+        Core::Geo::parameter_space_violation(*target_xi, distype_target) > 1.0e-10)
+      FOUR_C_THROW(
+          "Gauss point outside of source element {} (xi = {}, {}) or target element {} (xi = {}, "
+          "{}).",
+          source_ele.id(), (*source_xi)(0), (*source_xi)(1), target_ele.id(), (*target_xi)(0),
+          (*target_xi)(1));
 
     // evaluate trace space shape functions (on both elements)
-    Utils::shape_function<distype_source>(source_val, source_xi);
-    Utils::shape_function<distype_target>(target_val, target_xi);
+    Utils::shape_function<distype_source>(source_val, source_xi->data());
+    Utils::shape_function<distype_target>(target_val, target_xi->data());
 
     // evaluate Lagrange multiplier shape functions (on source element)
-    Utils::dual_shape_function<distype_source>(lmval, source_xi, source_ele);
+    Utils::dual_shape_function<distype_source>(lmval, source_xi->data(), source_ele);
 
     // evaluate the integration cell Jacobian
     double jac = cell.jacobian();
@@ -963,41 +978,42 @@ void Coupling::VolMortar::VolMortarIntegrator<distype_source, distype_target>::i
   for (int gp = 0; gp < ngp_; ++gp)
   {
     // coordinates and weight
-    double eta[3] = {coords_(gp, 0), coords_(gp, 1), coords_(gp, 2)};
+    Core::LinAlg::Matrix<3, 1> eta;
+    for (int d = 0; d < 3; ++d) eta(d) = coords_(gp, d);
     double wgt = weights_[gp];
 
     // get global Gauss point coordinates
-    double globgp[3] = {0.0, 0.0, 0.0};
-    cell.local_to_global(eta, globgp);
+    Core::LinAlg::Matrix<3, 1> globgp(Core::LinAlg::Initialization::zero);
+    cell.local_to_global(eta.data(), globgp.data());
 
     // map gp into A and B para space
-    double Axi[3] = {0.0, 0.0, 0.0};
-    double Bxi[3] = {0.0, 0.0, 0.0};
-    Mortar::Utils::global_to_local<distype_source>(Aele, globgp, Axi);
-    Mortar::Utils::global_to_local<distype_target>(Bele, globgp, Bxi);
+    const auto Axi =
+        Core::Geo::reference_to_volume_element_coordinates<distype_source>(Aele, globgp);
+    const auto Bxi =
+        Core::Geo::reference_to_volume_element_coordinates<distype_target>(Bele, globgp);
+    FOUR_C_ASSERT_ALWAYS(Axi and Bxi, "Evaluation of element coordinates not converged!");
 
     // evaluate the integration cell Jacobian
     double jac = 0.0;
     if (cell.shape() == Core::FE::CellType::tet4)
       jac = cell.vol();
     else if (cell.shape() == Core::FE::CellType::hex8)
-      jac = cell.calc_jac(eta);
+      jac = cell.calc_jac(eta.data());
     else
       FOUR_C_THROW("used shape not supported in volmortar integrator!");
 
     // Check parameter space mapping
-    // std::cout << "globgp " << globgp[0] <<"  "<< globgp[1] <<"  "<< globgp[2] <<std::endl;
-
-    bool check = check_mapping_3d(Aele, Bele, Axi, Bxi);
-    if (!check) continue;
+    if (Core::Geo::parameter_space_violation(*Axi, distype_source) > parameter_space_tolerance or
+        Core::Geo::parameter_space_violation(*Bxi, distype_target) > parameter_space_tolerance)
+      continue;
 
     // evaluate trace space shape functions (on both elements)
-    Utils::shape_function<distype_source>(source_val_A, Axi);
-    Utils::shape_function<distype_target>(target_val_A, Bxi);
+    Utils::shape_function<distype_source>(source_val_A, Axi->data());
+    Utils::shape_function<distype_target>(target_val_A, Bxi->data());
 
     // evaluate Lagrange multiplier shape functions (on source element)
-    Utils::dual_shape_function<distype_source>(lmval_A, Axi, Aele, dualquad_);
-    Utils::dual_shape_function<distype_target>(lmval_B, Bxi, Bele, dualquad_);
+    Utils::dual_shape_function<distype_source>(lmval_A, Axi->data(), Aele, dualquad_);
+    Utils::dual_shape_function<distype_target>(lmval_B, Bxi->data(), Bele, dualquad_);
 
     // compute cell D/M matrix ****************************************
     // dual shape functions
@@ -1104,39 +1120,37 @@ void Coupling::VolMortar::VolMortarIntegrator<distype_source,
   {
     double weight_out = intpoints->weight(gp);
     // coordinates and weight
-    double eta[3] = {intpoints->point(gp)[0], intpoints->point(gp)[1], intpoints->point(gp)[2]};
+    Core::LinAlg::Matrix<3, 1> eta(intpoints->point(gp));
 
-    double globgp[3] = {0.0, 0.0, 0.0};
+    Core::LinAlg::Matrix<3, 1> globgp(Core::LinAlg::Initialization::zero);
 
     if (switched_conf)
-      Utils::local_to_global<distype_source>(Aele, eta, globgp);
+      globgp = Core::Geo::element_to_reference_coordinates<distype_source>(Aele, eta);
     else
-      Utils::local_to_global<distype_target>(Bele, eta, globgp);
+      globgp = Core::Geo::element_to_reference_coordinates<distype_target>(Bele, eta);
 
     // map gp into A and B para space
-    double Axi[3] = {0.0, 0.0, 0.0};
-    double Bxi[3] = {0.0, 0.0, 0.0};
-    Mortar::Utils::global_to_local<distype_source>(Aele, globgp, Axi);
-    Mortar::Utils::global_to_local<distype_target>(Bele, globgp, Bxi);
+    const auto Axi =
+        Core::Geo::reference_to_volume_element_coordinates<distype_source>(Aele, globgp);
+    const auto Bxi =
+        Core::Geo::reference_to_volume_element_coordinates<distype_target>(Bele, globgp);
+    FOUR_C_ASSERT_ALWAYS(Axi and Bxi, "Evaluation of element coordinates not converged!");
 
     // evaluate the integration cell Jacobian
     double jac = 0.0;
 
     if (switched_conf)
-      jac = Utils::jacobian<distype_source>(Axi, Aele);
+      jac = Utils::jacobian<distype_source>(Axi->data(), Aele);
     else
-      jac = Utils::jacobian<distype_target>(Bxi, Bele);
-
-    // Check parameter space mapping
-    // check_mapping_3d(Aele,Bele,Axi,Bxi);
+      jac = Utils::jacobian<distype_target>(Bxi->data(), Bele);
 
     // evaluate trace space shape functions (on both elements)
-    Utils::shape_function<distype_source>(source_val_A, Axi);
-    Utils::shape_function<distype_target>(target_val_A, Bxi);
+    Utils::shape_function<distype_source>(source_val_A, Axi->data());
+    Utils::shape_function<distype_target>(target_val_A, Bxi->data());
 
     // evaluate Lagrange multiplier shape functions (on source element)
-    Utils::dual_shape_function<distype_source>(lmval_A, Axi, Aele, dualquad_);
-    Utils::dual_shape_function<distype_target>(lmval_B, Bxi, Bele, dualquad_);
+    Utils::dual_shape_function<distype_source>(lmval_A, Axi->data(), Aele, dualquad_);
+    Utils::dual_shape_function<distype_target>(lmval_B, Bxi->data(), Bele, dualquad_);
 
     // compute cell D/M matrix ****************************************
     // dual shape functions
@@ -1240,71 +1254,66 @@ void Coupling::VolMortar::VolMortarIntegrator<distype_source,
   for (int gp = 0; gp < ngp_; ++gp)
   {
     // coordinates and weight
-    double eta[3] = {coords_(gp, 0), coords_(gp, 1), coords_(gp, 2)};
+    Core::LinAlg::Matrix<3, 1> eta;
+    for (int d = 0; d < 3; ++d) eta(d) = coords_(gp, d);
     double wgt = weights_[gp];
     double jac = 0.0;
-    double globgp[3] = {0.0, 0.0, 0.0};
+    Core::LinAlg::Matrix<3, 1> globgp(Core::LinAlg::Initialization::zero);
 
     // quantities for eval. outside gp
     double gpdist = 1.0e12;
     int gpid = -1;  // no converged candidate yet
-    std::array<double, 3> AuxXi = {0.0, 0.0, 0.0};
+    Core::LinAlg::Matrix<Core::FE::dim<distype_target>, 1> AuxXi(
+        Core::LinAlg::Initialization::zero);
 
     // evaluate the integration cell Jacobian
-    jac = Utils::jacobian<distype_source>(eta, Aele);
+    jac = Utils::jacobian<distype_source>(eta.data(), Aele);
 
     // get global Gauss point coordinates
-    Utils::local_to_global<distype_source>(Aele, eta, globgp);
+    globgp = Core::Geo::element_to_reference_coordinates<distype_source>(Aele, eta);
 
     // map gp into A and B para space
-    double Axi[3] = {0.0, 0.0, 0.0};
-    Mortar::Utils::global_to_local<distype_source>(Aele, globgp, Axi);
+    const auto Axi =
+        Core::Geo::reference_to_volume_element_coordinates<distype_source>(Aele, globgp);
+    FOUR_C_ASSERT_ALWAYS(Axi, "Evaluation of element coordinates not converged!");
 
     // loop over beles
     for (int found = 0; found < (int)foundeles.size(); ++found)
     {
       // get target element
       Core::Elements::Element* Bele = Bdis.g_element(foundeles[found]);
-      double Bxi[3] = {0.0, 0.0, 0.0};
-
-      bool converged = true;
-      Mortar::Utils::global_to_local<distype_target>(*Bele, globgp, Bxi, converged);
-      if (!converged and found != ((int)foundeles.size() - 1)) continue;
+      const auto local =
+          Core::Geo::reference_to_volume_element_coordinates<distype_target>(*Bele, globgp);
+      if (!local and found != ((int)foundeles.size() - 1)) continue;
 
       // save distance of gp
-      double l = sqrt(Bxi[0] * Bxi[0] + Bxi[1] * Bxi[1] + Bxi[2] * Bxi[2]);
-      if (converged and l < gpdist)
+      if (local and local->norm2() < gpdist)
       {
-        gpdist = l;
+        gpdist = local->norm2();
         gpid = foundeles[found];
-        AuxXi[0] = Bxi[0];
-        AuxXi[1] = Bxi[1];
-        AuxXi[2] = Bxi[2];
+        AuxXi = *local;
       }
 
       // Check parameter space mapping
-      bool proj = converged and check_mapping_3d(Aele, *Bele, Axi, Bxi);
+      const bool proj =
+          local and
+          Core::Geo::parameter_space_violation(*Axi, distype_source) <=
+              parameter_space_tolerance and
+          Core::Geo::parameter_space_violation(*local, distype_target) <= parameter_space_tolerance;
 
       // if gp outside continue or eval nearest gp
-      if (!proj and (found != ((int)foundeles.size() - 1)))
-        continue;
-      else if (!proj and found == ((int)foundeles.size() - 1))
-      {
-        // Gauss point outside of the other discretization: skip, as without candidates
-        if (gpid < 0) continue;
-
-        Bxi[0] = AuxXi[0];
-        Bxi[1] = AuxXi[1];
-        Bxi[2] = AuxXi[2];
-        Bele = Bdis.g_element(gpid);
-      }
+      if (!proj and found != ((int)foundeles.size() - 1)) continue;
+      // Gauss point outside of the other discretization: skip, as without candidates
+      if (!proj and gpid < 0) continue;
+      const Core::LinAlg::Matrix<Core::FE::dim<distype_target>, 1> Bxi = proj ? *local : AuxXi;
+      if (!proj) Bele = Bdis.g_element(gpid);
 
       // for "target" side
-      Utils::shape_function<distype_source>(source_val_A, Axi, dualquad_);
-      Utils::shape_function<distype_target>(target_val_A, Bxi);
+      Utils::shape_function<distype_source>(source_val_A, Axi->data(), dualquad_);
+      Utils::shape_function<distype_target>(target_val_A, Bxi.data());
 
       // evaluate Lagrange multiplier shape functions (on source element)
-      Utils::dual_shape_function<distype_source>(lmval_A, Axi, Aele, dualquad_);
+      Utils::dual_shape_function<distype_source>(lmval_A, Axi->data(), Aele, dualquad_);
 
       // compute cell D/M matrix ****************************************
       // dual shape functions
@@ -1367,71 +1376,66 @@ void Coupling::VolMortar::VolMortarIntegrator<distype_source,
   for (int gp = 0; gp < ngp_; ++gp)
   {
     //    // coordinates and weight
-    double eta[3] = {coords_(gp, 0), coords_(gp, 1), coords_(gp, 2)};
+    Core::LinAlg::Matrix<3, 1> eta;
+    for (int d = 0; d < 3; ++d) eta(d) = coords_(gp, d);
     double wgt = weights_[gp];
     double jac = 0.0;
-    double globgp[3] = {0.0, 0.0, 0.0};
+    Core::LinAlg::Matrix<3, 1> globgp(Core::LinAlg::Initialization::zero);
 
     // quantities for eval. outside gp
     double gpdist = 1.0e12;
     int gpid = -1;  // no converged candidate yet
-    double AuxXi[3] = {0.0, 0.0, 0.0};
+    Core::LinAlg::Matrix<Core::FE::dim<distype_source>, 1> AuxXi(
+        Core::LinAlg::Initialization::zero);
 
     // evaluate the integration cell Jacobian
-    jac = Utils::jacobian<distype_target>(eta, Bele);
+    jac = Utils::jacobian<distype_target>(eta.data(), Bele);
 
     // get global Gauss point coordinates
-    Utils::local_to_global<distype_target>(Bele, eta, globgp);
+    globgp = Core::Geo::element_to_reference_coordinates<distype_target>(Bele, eta);
 
     // map gp into A and B para space
-    double Bxi[3] = {0.0, 0.0, 0.0};
-    Mortar::Utils::global_to_local<distype_target>(Bele, globgp, Bxi);
+    const auto Bxi =
+        Core::Geo::reference_to_volume_element_coordinates<distype_target>(Bele, globgp);
+    FOUR_C_ASSERT_ALWAYS(Bxi, "Evaluation of element coordinates not converged!");
 
     // loop over beles
     for (int found = 0; found < (int)foundeles.size(); ++found)
     {
       // get target element
       Core::Elements::Element* Aele = Adis.g_element(foundeles[found]);
-      double Axi[3] = {0.0, 0.0, 0.0};
-
-      bool converged = true;
-      Mortar::Utils::global_to_local<distype_source>(*Aele, globgp, Axi, converged);
-      if (!converged and found != ((int)foundeles.size() - 1)) continue;
+      const auto local =
+          Core::Geo::reference_to_volume_element_coordinates<distype_source>(*Aele, globgp);
+      if (!local and found != ((int)foundeles.size() - 1)) continue;
 
       // save distance of gp
-      double l = sqrt(Axi[0] * Axi[0] + Axi[1] * Axi[1] + Axi[2] * Axi[2]);
-      if (converged and l < gpdist)
+      if (local and local->norm2() < gpdist)
       {
-        gpdist = l;
+        gpdist = local->norm2();
         gpid = foundeles[found];
-        AuxXi[0] = Axi[0];
-        AuxXi[1] = Axi[1];
-        AuxXi[2] = Axi[2];
+        AuxXi = *local;
       }
 
       // Check parameter space mapping
-      bool proj = converged and check_mapping_3d(*Aele, Bele, Axi, Bxi);
+      const bool proj =
+          local and
+          Core::Geo::parameter_space_violation(*local, distype_source) <=
+              parameter_space_tolerance and
+          Core::Geo::parameter_space_violation(*Bxi, distype_target) <= parameter_space_tolerance;
 
       // if gp outside continue or eval nearest gp
-      if (!proj and (found != ((int)foundeles.size() - 1)))
-        continue;
-      else if (!proj and found == ((int)foundeles.size() - 1))
-      {
-        // Gauss point outside of the other discretization: skip, as without candidates
-        if (gpid < 0) continue;
-
-        Axi[0] = AuxXi[0];
-        Axi[1] = AuxXi[1];
-        Axi[2] = AuxXi[2];
-        Aele = Adis.g_element(gpid);
-      }
+      if (!proj and found != ((int)foundeles.size() - 1)) continue;
+      // Gauss point outside of the other discretization: skip, as without candidates
+      if (!proj and gpid < 0) continue;
+      const Core::LinAlg::Matrix<Core::FE::dim<distype_source>, 1> Axi = proj ? *local : AuxXi;
+      if (!proj) Aele = Adis.g_element(gpid);
 
       // evaluate trace space shape functions (on both elements)
-      Utils::shape_function<distype_target>(source_val_B, Bxi, dualquad_);
-      Utils::shape_function<distype_source>(target_val_A, Axi);
+      Utils::shape_function<distype_target>(source_val_B, Bxi->data(), dualquad_);
+      Utils::shape_function<distype_source>(target_val_A, Axi.data());
 
       // evaluate Lagrange multiplier shape functions (on source element)
-      Utils::dual_shape_function<distype_target>(lmval_B, Bxi, Bele, dualquad_);
+      Utils::dual_shape_function<distype_target>(lmval_B, Bxi->data(), Bele, dualquad_);
       // compute cell D/M matrix ****************************************
       // dual shape functions
       for (int j = 0; j < ntarget_; ++j)
@@ -1497,48 +1501,47 @@ void Coupling::VolMortar::VolMortarIntegrator<distype_source, distype_target>::i
   for (int gp = 0; gp < ngp_; ++gp)
   {
     //    // coordinates and weight
-    double eta[3] = {coords_(gp, 0), coords_(gp, 1), coords_(gp, 2)};
+    Core::LinAlg::Matrix<3, 1> eta;
+    for (int d = 0; d < 3; ++d) eta(d) = coords_(gp, d);
     double wgt = weights_[gp];
     double jac = 0.0;
-    double globgp[3] = {0.0, 0.0, 0.0};
+    Core::LinAlg::Matrix<3, 1> globgp(Core::LinAlg::Initialization::zero);
 
 
     if (domain == 0)
     {
       // evaluate the integration cell Jacobian
-      jac = Utils::jacobian<distype_source>(eta, Aele);
+      jac = Utils::jacobian<distype_source>(eta.data(), Aele);
 
       // get global Gauss point coordinates
-      Utils::local_to_global<distype_source>(Aele, eta, globgp);
+      globgp = Core::Geo::element_to_reference_coordinates<distype_source>(Aele, eta);
     }
     else if (domain == 1)
     {
       // evaluate the integration cell Jacobian
-      jac = Utils::jacobian<distype_target>(eta, Bele);
+      jac = Utils::jacobian<distype_target>(eta.data(), Bele);
 
       // get global Gauss point coordinates
-      Utils::local_to_global<distype_target>(Bele, eta, globgp);
+      globgp = Core::Geo::element_to_reference_coordinates<distype_target>(Bele, eta);
     }
     else
       FOUR_C_THROW("wrong domain for integration!");
 
 
     // map gp into A and B para space
-    double Axi[3] = {0.0, 0.0, 0.0};
-    double Bxi[3] = {0.0, 0.0, 0.0};
-    Mortar::Utils::global_to_local<distype_source>(Aele, globgp, Axi);
-    Mortar::Utils::global_to_local<distype_target>(Bele, globgp, Bxi);
-
-    // Check parameter space mapping
-    check_mapping_3d(Aele, Bele, Axi, Bxi);
+    const auto Axi =
+        Core::Geo::reference_to_volume_element_coordinates<distype_source>(Aele, globgp);
+    const auto Bxi =
+        Core::Geo::reference_to_volume_element_coordinates<distype_target>(Bele, globgp);
+    FOUR_C_ASSERT_ALWAYS(Axi and Bxi, "Evaluation of element coordinates not converged!");
 
     // evaluate trace space shape functions (on both elements)
-    Utils::shape_function<distype_source>(source_val_A, Axi);
-    Utils::shape_function<distype_target>(target_val_A, Bxi);
+    Utils::shape_function<distype_source>(source_val_A, Axi->data());
+    Utils::shape_function<distype_target>(target_val_A, Bxi->data());
 
     // evaluate Lagrange multiplier shape functions (on source element)
-    Utils::dual_shape_function<distype_source>(lmval_A, Axi, Aele, dualquad_);
-    Utils::dual_shape_function<distype_target>(lmval_B, Bxi, Bele, dualquad_);
+    Utils::dual_shape_function<distype_source>(lmval_A, Axi->data(), Aele, dualquad_);
+    Utils::dual_shape_function<distype_target>(lmval_B, Bxi->data(), Bele, dualquad_);
 
     // compute cell D/M matrix ****************************************
     // dual shape functions
@@ -1613,152 +1616,6 @@ void Coupling::VolMortar::VolMortarIntegrator<distype_source, distype_target>::i
     }
 
   }  // end gp loop
-}
-
-
-/*----------------------------------------------------------------------*
- |  Compute D/M entries for Volumetric Mortar                farah 01/14|
- *----------------------------------------------------------------------*/
-template <Core::FE::CellType distype_source, Core::FE::CellType distype_target>
-bool Coupling::VolMortar::VolMortarIntegrator<distype_source, distype_target>::check_mapping_2d(
-    Core::Elements::Element& source_ele, Core::Elements::Element& target_ele, double* source_xi,
-    double* target_xi)
-{
-  // check GP projection (SOURCE)
-  const double tol = 1e-10;
-  if (distype_source == Core::FE::CellType::quad4 || distype_source == Core::FE::CellType::quad8 ||
-      distype_source == Core::FE::CellType::quad9)
-  {
-    if (source_xi[0] < -1.0 - tol || source_xi[1] < -1.0 - tol || source_xi[0] > 1.0 + tol ||
-        source_xi[1] > 1.0 + tol)
-    {
-      std::cout << "\n***Warning: Gauss point projection outside!";
-      std::cout << "Source ID: " << source_ele.id() << " Target ID: " << target_ele.id()
-                << std::endl;
-      std::cout << "Source GP projection: " << source_xi[0] << " " << source_xi[1] << std::endl;
-      return false;
-    }
-  }
-  else if (distype_source == Core::FE::CellType::tri3 || distype_source == Core::FE::CellType::tri6)
-  {
-    if (source_xi[0] < -tol || source_xi[1] < -tol || source_xi[0] > 1.0 + tol ||
-        source_xi[1] > 1.0 + tol || source_xi[0] + source_xi[1] > 1.0 + 2 * tol)
-    {
-      std::cout << "\n***Warning: Gauss point projection outside!";
-      std::cout << "Source ID: " << source_ele.id() << " Target ID: " << target_ele.id()
-                << std::endl;
-      std::cout << "Source GP projection: " << source_xi[0] << " " << source_xi[1] << std::endl;
-      return false;
-    }
-  }
-  else
-    FOUR_C_THROW("Wrong element type!");
-
-  // check GP projection (TARGET)
-  if (distype_target == Core::FE::CellType::quad4 || distype_target == Core::FE::CellType::quad8 ||
-      distype_target == Core::FE::CellType::quad9)
-  {
-    if (target_xi[0] < -1.0 - tol || target_xi[1] < -1.0 - tol || target_xi[0] > 1.0 + tol ||
-        target_xi[1] > 1.0 + tol)
-    {
-      std::cout << "\n***Warning: Gauss point projection outside!";
-      std::cout << "Source ID: " << source_ele.id() << " Target ID: " << target_ele.id()
-                << std::endl;
-      std::cout << "Target GP projection: " << target_xi[0] << " " << target_xi[1] << std::endl;
-      return false;
-    }
-  }
-  else if (distype_target == Core::FE::CellType::tri3 || distype_target == Core::FE::CellType::tri6)
-  {
-    if (target_xi[0] < -tol || target_xi[1] < -tol || target_xi[0] > 1.0 + tol ||
-        target_xi[1] > 1.0 + tol || target_xi[0] + target_xi[1] > 1.0 + 2 * tol)
-    {
-      std::cout << "\n***Warning: Gauss point projection outside!";
-      std::cout << "Source ID: " << source_ele.id() << " Target ID: " << target_ele.id()
-                << std::endl;
-      std::cout << "Target GP projection: " << target_xi[0] << " " << target_xi[1] << std::endl;
-      return false;
-    }
-  }
-  else
-    FOUR_C_THROW("Wrong element type!");
-
-  return true;
-}
-
-
-/*----------------------------------------------------------------------*
- |  Compute D/M entries for Volumetric Mortar                farah 01/14|
- *----------------------------------------------------------------------*/
-template <Core::FE::CellType distype_source, Core::FE::CellType distype_target>
-bool Coupling::VolMortar::VolMortarIntegrator<distype_source, distype_target>::check_mapping_3d(
-    Core::Elements::Element& source_ele, Core::Elements::Element& target_ele, double* source_xi,
-    double* target_xi)
-{
-  // check GP projection (SOURCE)
-  double tol = 1e-5;
-  if (distype_source == Core::FE::CellType::hex8 || distype_source == Core::FE::CellType::hex20 ||
-      distype_source == Core::FE::CellType::hex27)
-  {
-    if (source_xi[0] < -1.0 - tol || source_xi[1] < -1.0 - tol || source_xi[2] < -1.0 - tol ||
-        source_xi[0] > 1.0 + tol || source_xi[1] > 1.0 + tol || source_xi[2] > 1.0 + tol)
-    {
-      return false;
-    }
-  }
-  else if (distype_source == Core::FE::CellType::tet4 ||
-           distype_source == Core::FE::CellType::tet10)
-  {
-    if (source_xi[0] < 0.0 - tol || source_xi[1] < 0.0 - tol || source_xi[2] < 0.0 - tol ||
-        (source_xi[0] + source_xi[1] + source_xi[2]) > 1.0 + tol)
-    {
-      return false;
-    }
-  }
-  else if (distype_source == Core::FE::CellType::pyramid5)
-  {
-    if (source_xi[2] < 0.0 - tol || -source_xi[0] + source_xi[2] > 1.0 + tol ||
-        source_xi[0] + source_xi[2] > 1.0 + tol || -source_xi[1] + source_xi[2] > 1.0 + tol ||
-        source_xi[1] + source_xi[2] > 1.0 + tol)
-    {
-      return false;
-    }
-  }
-  else
-    FOUR_C_THROW("Wrong element type!");
-
-  // check GP projection (TARGET)
-  if (distype_target == Core::FE::CellType::hex8 || distype_target == Core::FE::CellType::hex20 ||
-      distype_target == Core::FE::CellType::hex27)
-  {
-    if (target_xi[0] < -1.0 - tol || target_xi[1] < -1.0 - tol || target_xi[2] < -1.0 - tol ||
-        target_xi[0] > 1.0 + tol || target_xi[1] > 1.0 + tol || target_xi[2] > 1.0 + tol)
-    {
-      return false;
-    }
-  }
-  else if (distype_target == Core::FE::CellType::tet4 ||
-           distype_target == Core::FE::CellType::tet10)
-  {
-    if (target_xi[0] < 0.0 - tol || target_xi[1] < 0.0 - tol || target_xi[2] < 0.0 - tol ||
-        (target_xi[0] + target_xi[1] + target_xi[2]) > 1.0 + tol)
-    {
-      return false;
-    }
-  }
-  else if (distype_target == Core::FE::CellType::pyramid5)
-  {
-    if (target_xi[2] < 0.0 - tol || -target_xi[0] + target_xi[2] > 1.0 + tol ||
-        target_xi[0] + target_xi[2] > 1.0 + tol || -target_xi[1] + target_xi[2] > 1.0 + tol ||
-        target_xi[1] + target_xi[2] > 1.0 + tol)
-    {
-      return false;
-    }
-  }
-  else
-    FOUR_C_THROW("Wrong element type!");
-
-  return true;
 }
 
 
@@ -1882,20 +1739,11 @@ void Coupling::VolMortar::ConsInterpolator::interpolate(Core::Nodes::Node* node,
   // check ownership
   if (node->owner() != Core::Communication::my_mpi_rank(nodediscret.get_comm())) return;
 
-  // map gp into A and B para space
-  double nodepos[3];
-
-  const auto node_x = node->x();
-  nodepos[0] = node_x[0];
-  nodepos[1] = node_x[1];
-  if (node_x.size() > 2)
-    nodepos[2] = node_x[2];
-  else
-    nodepos[2] = 0.0;
+  const Core::LinAlg::Matrix<3, 1> nodepos = Core::Geo::node_position(*node);
 
   double dist = 1.0e12;
   int eleid = -1;  // no converged candidate yet
-  double AuxXi[3] = {0.0, 0.0, 0.0};
+  Core::LinAlg::Matrix<3, 1> AuxXi(Core::LinAlg::Initialization::zero);
 
   // element loop (brute force)
   for (int found = 0; found < (int)foundeles.size(); ++found)
@@ -2013,54 +1861,50 @@ template <Core::FE::CellType distype>
 bool Coupling::VolMortar::cons_interpolator_eval(Core::Nodes::Node* node,
     Core::Elements::Element* ele, Core::LinAlg::SparseMatrix& pmatrix,
     const Core::FE::Discretization& nodediscret, const Core::FE::Discretization& elediscret,
-    std::vector<int>& foundeles, int& found, int& eleid, double& dist, double* AuxXi,
-    double* nodepos, std::pair<int, int>& dofset, const Core::LinAlg::Map& P_dofrowmap,
+    std::vector<int>& foundeles, int& found, int& eleid, double& dist,
+    Core::LinAlg::Matrix<3, 1>& AuxXi, const Core::LinAlg::Matrix<3, 1>& nodepos,
+    std::pair<int, int>& dofset, const Core::LinAlg::Map& P_dofrowmap,
     const Core::LinAlg::Map& P_dofcolmap)
 {
   //! nsource_: number of source element nodes
   static const int n_ = Core::FE::num_nodes(distype);
 
-  double xi[3] = {0.0, 0.0, 0.0};
-  bool converged = true;
-
-  Mortar::Utils::global_to_local<distype>(*ele, nodepos, xi, converged);
+  constexpr int dim = Core::FE::dim<distype>;
+  const auto local = Core::Geo::reference_to_volume_element_coordinates<distype>(*ele, nodepos);
 
   // no convergence of local newton?
-  if (!converged and found != ((int)foundeles.size() - 1)) return false;
+  if (!local and found != ((int)foundeles.size() - 1)) return false;
 
   // save distance of gp
-  double l = sqrt(xi[0] * xi[0] + xi[1] * xi[1] + xi[2] * xi[2]);
-  if (converged and l < dist)
+  if (local and local->norm2() < dist)
   {
-    dist = l;
+    dist = local->norm2();
     eleid = foundeles[found];
-    AuxXi[0] = xi[0];
-    AuxXi[1] = xi[1];
-    AuxXi[2] = xi[2];
+    AuxXi.clear();
+    for (int d = 0; d < dim; ++d) AuxXi(d) = (*local)(d);
   }
 
   // Check parameter space mapping
-  bool proj = converged and check_mapping<distype>(*ele, xi);
+  const bool proj =
+      local and Core::Geo::parameter_space_violation(*local, distype) <= parameter_space_tolerance;
 
   // if node outside --> continue or eval nearest gp
-  if (!proj and found != ((int)foundeles.size() - 1))
-  {
-    return false;
-  }
-  else if (!proj and found == ((int)foundeles.size() - 1))
+  if (!proj and found != ((int)foundeles.size() - 1)) return false;
+  Core::LinAlg::Matrix<dim, 1> xi;
+  if (proj)
+    xi = *local;
+  else
   {
     // node outside of the other discretization: no row, as without candidates
     if (eleid < 0) return true;
 
-    xi[0] = AuxXi[0];
-    xi[1] = AuxXi[1];
-    xi[2] = AuxXi[2];
+    for (int d = 0; d < dim; ++d) xi(d) = AuxXi(d);
     ele = elediscret.g_element(eleid);
   }
 
   // get values
   Core::LinAlg::Matrix<n_, 1> val;
-  Utils::shape_function<distype>(val, xi);
+  Utils::shape_function<distype>(val, xi.data());
 
   int nsource_dof = nodediscret.num_dof(dofset.first, node);
 

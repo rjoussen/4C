@@ -15,6 +15,7 @@
 #include "4C_coupling_adapter_volmortar.hpp"
 #include "4C_fem_condition_utils.hpp"
 #include "4C_fem_general_extract_values.hpp"
+#include "4C_fem_geometry_element_coordtrafo.hpp"
 #include "4C_fem_geometry_searchtree.hpp"
 #include "4C_fem_geometry_searchtree_service.hpp"
 #include "4C_fsi_input.hpp"
@@ -23,7 +24,6 @@
 #include "4C_linalg_utils_sparse_algebra_assemble.hpp"
 #include "4C_linalg_utils_sparse_algebra_create.hpp"
 #include "4C_linalg_utils_sparse_algebra_manipulation.hpp"
-#include "4C_mortar_calc_utils.hpp"
 
 #include <Teuchos_StandardParameterEntryValidators.hpp>
 
@@ -291,18 +291,11 @@ void FSI::VolCorrector::correct_vol_displacements_para_space(
           Core::Communication::my_mpi_rank(fluidale->ale_field()->discretization()->get_comm()))
         continue;
 
-      double gpos[3] = {fluidnode->x()[0], fluidnode->x()[1], fluidnode->x()[2]};
-      double lpos[3] = {0.0, 0.0, 0.0};
-      if (aleele->shape() == Core::FE::CellType::quad4)
-        Mortar::Utils::global_to_local<Core::FE::CellType::quad4>(*aleele, gpos, lpos);
-      else if (aleele->shape() == Core::FE::CellType::hex8)
-        Mortar::Utils::global_to_local<Core::FE::CellType::hex8>(*aleele, gpos, lpos);
-      else
-        FOUR_C_THROW("ERROR: element type not implemented!");
+      const auto lpos = Core::Geo::reference_to_volume_element_coordinates(
+          *aleele, Core::Geo::node_position(*fluidnode));
+      FOUR_C_ASSERT_ALWAYS(lpos, "Evaluation of element coordinates not converged!");
 
-      if (lpos[0] < -1.0 - tol || lpos[1] < -1.0 - tol || lpos[2] < -1.0 - tol ||
-          lpos[0] > 1.0 + tol || lpos[1] > 1.0 + tol || lpos[2] > 1.0 + tol)
-        continue;
+      if (Core::Geo::parameter_space_violation(*lpos, aleele->shape()) > tol) continue;
 
       double dist = 1.0e12;
       int id = -1;
@@ -311,24 +304,17 @@ void FSI::VolCorrector::correct_vol_displacements_para_space(
         int gidfsi = fluidalenode_fs_imap_[it->first][k];
         Core::Nodes::Node* fluidnodeFSI = fluidale->fluid_field()->discretization()->g_node(gidfsi);
 
-        double gposFSI[3] = {fluidnodeFSI->x()[0], fluidnodeFSI->x()[1], fluidnodeFSI->x()[2]};
-        double lposFSI[3] = {0.0, 0.0, 0.0};
-        if (aleele->shape() == Core::FE::CellType::quad4)
-          Mortar::Utils::global_to_local<Core::FE::CellType::quad4>(*aleele, gposFSI, lposFSI);
-        else if (aleele->shape() == Core::FE::CellType::hex8)
-          Mortar::Utils::global_to_local<Core::FE::CellType::hex8>(*aleele, gposFSI, lposFSI);
-        else
-          FOUR_C_THROW("ERROR: element type not implemented!");
+        const auto lposFSI = Core::Geo::reference_to_volume_element_coordinates(
+            *aleele, Core::Geo::node_position(*fluidnodeFSI));
+        FOUR_C_ASSERT_ALWAYS(lposFSI, "Evaluation of element coordinates not converged!");
 
-        if (lposFSI[0] < -1.0 - tol || lposFSI[1] < -1.0 - tol || lposFSI[2] < -1.0 - tol ||
-            lposFSI[0] > 1.0 + tol || lposFSI[1] > 1.0 + tol || lposFSI[2] > 1.0 + tol)
+        if (Core::Geo::parameter_space_violation(*lposFSI, aleele->shape()) > tol)
           FOUR_C_THROW("ERROR: wrong parameter space coordinates!");
 
-        // valc distance to fsi node
-        double vec0 = lposFSI[0] - lpos[0];
-        double vec1 = lposFSI[1] - lpos[1];
-        double vec2 = lposFSI[2] - lpos[2];
-        double actdist = sqrt(vec0 * vec0 + vec1 * vec1 + vec2 * vec2);
+        // distance to fsi node
+        Core::LinAlg::Matrix<3, 1> difference;
+        difference.update(1.0, *lposFSI, -1.0, *lpos);
+        const double actdist = difference.norm2();
 
         // check length
         if (actdist < dist)
@@ -519,19 +505,12 @@ void FSI::VolCorrector::setup(const int dim, std::shared_ptr<Adapter::FluidAle> 
         const int nodegid = fluidele->node_ids()[j];
         Core::Nodes::Node* fluidnode = fluidele->nodes()[j];
 
-        double gpos[3] = {fluidnode->x()[0], fluidnode->x()[1], fluidnode->x()[2]};
-        double lpos[3] = {0.0, 0.0, 0.0};
-        if (aleele->shape() == Core::FE::CellType::quad4)
-          Mortar::Utils::global_to_local<Core::FE::CellType::quad4>(*aleele, gpos, lpos);
-        else if (aleele->shape() == Core::FE::CellType::hex8)
-          Mortar::Utils::global_to_local<Core::FE::CellType::hex8>(*aleele, gpos, lpos);
-        else
-          FOUR_C_THROW("ERROR: element type not implemented!");
+        const auto lpos = Core::Geo::reference_to_volume_element_coordinates(
+            *aleele, Core::Geo::node_position(*fluidnode));
+        FOUR_C_ASSERT_ALWAYS(lpos, "Evaluation of element coordinates not converged!");
 
         double tol = 1e-5;
-        if (lpos[0] < -1.0 - tol || lpos[1] < -1.0 - tol || lpos[2] < -1.0 - tol ||
-            lpos[0] > 1.0 + tol || lpos[1] > 1.0 + tol || lpos[2] > 1.0 + tol)
-          continue;
+        if (Core::Geo::parameter_space_violation(*lpos, aleele->shape()) > tol) continue;
 
         if (FSIfluidnodes->my_gid(nodegid))
         {

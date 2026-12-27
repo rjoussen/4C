@@ -16,6 +16,7 @@
 #include "4C_coupling_volmortar.hpp"
 #include "4C_fem_general_utils_gausspoints.hpp"
 #include "4C_fem_general_utils_local_connectivity_matrices.hpp"
+#include "4C_linalg_fixedsizematrix.hpp"
 
 FOUR_C_NAMESPACE_OPEN
 
@@ -124,21 +125,6 @@ namespace Coupling::VolMortar
         const Core::FE::Discretization& Adiscret, const Core::FE::Discretization& Bdiscret,
         int dofsetA, int dofsetB);
 
-   protected:
-    /*!
-    \brief Check integration point mapping (2D)
-
-    */
-    bool check_mapping_2d(Core::Elements::Element& source_ele, Core::Elements::Element& target_ele,
-        double* source_xi, double* target_xi);
-
-    /*!
-    \brief Check integration point mapping (3D)
-
-    */
-    bool check_mapping_3d(Core::Elements::Element& source_ele, Core::Elements::Element& target_ele,
-        double* source_xi, double* target_xi);
-
     //@}
     int ngp_;                                 // number of Gauss points
     Core::LinAlg::SerialDenseMatrix coords_;  // Gauss point coordinates
@@ -181,14 +167,6 @@ namespace Coupling::VolMortar
         int dofseta, int dofsetb, const Core::LinAlg::Map& PAB_dofrowmap,
         const Core::LinAlg::Map& PAB_dofcolmap);
 
-   protected:
-    /*!
-    \brief Check integration point mapping (3D)
-
-    */
-    bool check_mapping_3d(Core::Elements::Element& source_ele, Core::Elements::Element& target_ele,
-        double* source_xi, double* target_xi);
-
     //@}
     int ngp_;                                 // number of Gauss points
     Core::LinAlg::SerialDenseMatrix coords_;  // Gauss point coordinates
@@ -199,190 +177,24 @@ namespace Coupling::VolMortar
     Shapefcn shape_;     // type of test function
   };
 
-  /*----------------------------------------------------------------------*
-   |  Check paraspace mapping                                  farah 02/15|
-   *----------------------------------------------------------------------*/
-  template <Core::FE::CellType distype_source, Core::FE::CellType distype_target>
-  bool check_mapping(Core::Elements::Element& source_ele, Core::Elements::Element& target_ele,
-      double* source_xi, double* target_xi)
-  {
-    // check GP projection (SOURCE)
-    double tol = 1e-5;
-    if (distype_source == Core::FE::CellType::hex8 || distype_source == Core::FE::CellType::hex20 ||
-        distype_source == Core::FE::CellType::hex27)
-    {
-      if (source_xi[0] < -1.0 - tol || source_xi[1] < -1.0 - tol || source_xi[2] < -1.0 - tol ||
-          source_xi[0] > 1.0 + tol || source_xi[1] > 1.0 + tol || source_xi[2] > 1.0 + tol)
-      {
-        return false;
-      }
-    }
-    else if (distype_source == Core::FE::CellType::pyramid5)
-    {
-      if (source_xi[2] < 0.0 - tol || -source_xi[0] + source_xi[2] > 1.0 + tol ||
-          source_xi[0] + source_xi[2] > 1.0 + tol || -source_xi[1] + source_xi[2] > 1.0 + tol ||
-          source_xi[1] + source_xi[2] > 1.0 + tol)
-      {
-        return false;
-      }
-    }
-    else if (distype_source == Core::FE::CellType::tet4 ||
-             distype_source == Core::FE::CellType::tet10)
-    {
-      if (source_xi[0] < 0.0 - tol || source_xi[1] < 0.0 - tol || source_xi[2] < 0.0 - tol ||
-          (source_xi[0] + source_xi[1] + source_xi[2]) > 1.0 + tol)
-      {
-        return false;
-      }
-    }
-    else if (distype_source == Core::FE::CellType::tri3 ||
-             distype_source == Core::FE::CellType::tri6)
-    {
-      if (source_xi[0] < 0.0 - tol || source_xi[1] < 0.0 - tol ||
-          (source_xi[0] + source_xi[1]) > 1.0 + tol)
-      {
-        return false;
-      }
-    }
-    else if (distype_source == Core::FE::CellType::quad4 ||
-             distype_source == Core::FE::CellType::quad8 ||
-             distype_source == Core::FE::CellType::quad9)
-    {
-      if (source_xi[0] < -1.0 - tol || source_xi[1] < -1.0 - tol || source_xi[0] > 1.0 + tol ||
-          source_xi[1] > 1.0 + tol)
-      {
-        return false;
-      }
-    }
-    else
-      FOUR_C_THROW("Wrong element type!");
-
-    // check GP projection (TARGET)
-    if (distype_target == Core::FE::CellType::hex8 || distype_target == Core::FE::CellType::hex20 ||
-        distype_target == Core::FE::CellType::hex27)
-    {
-      if (target_xi[0] < -1.0 - tol || target_xi[1] < -1.0 - tol || target_xi[2] < -1.0 - tol ||
-          target_xi[0] > 1.0 + tol || target_xi[1] > 1.0 + tol || target_xi[2] > 1.0 + tol)
-      {
-        return false;
-      }
-    }
-    else if (distype_target == Core::FE::CellType::pyramid5)
-    {
-      if (target_xi[2] < 0.0 - tol || -target_xi[0] + target_xi[2] > 1.0 + tol ||
-          target_xi[0] + target_xi[2] > 1.0 + tol || -target_xi[1] + target_xi[2] > 1.0 + tol ||
-          target_xi[1] + target_xi[2] > 1.0 + tol)
-      {
-        return false;
-      }
-    }
-    else if (distype_target == Core::FE::CellType::tet4 ||
-             distype_target == Core::FE::CellType::tet10)
-    {
-      if (target_xi[0] < 0.0 - tol || target_xi[1] < 0.0 - tol || target_xi[2] < 0.0 - tol ||
-          (target_xi[0] + target_xi[1] + target_xi[2]) > 1.0 + tol)
-      {
-        return false;
-      }
-    }
-    else if (distype_target == Core::FE::CellType::tri3 ||
-             distype_target == Core::FE::CellType::tri6)
-    {
-      if (target_xi[0] < 0.0 - tol || target_xi[1] < 0.0 - tol ||
-          (target_xi[0] + target_xi[1]) > 1.0 + tol)
-      {
-        return false;
-      }
-    }
-    else if (distype_target == Core::FE::CellType::quad4 ||
-             distype_target == Core::FE::CellType::quad8 ||
-             distype_target == Core::FE::CellType::quad9)
-    {
-      if (target_xi[0] < -1.0 - tol || target_xi[1] < -1.0 - tol || target_xi[0] > 1.0 + tol ||
-          target_xi[1] > 1.0 + tol)
-      {
-        return false;
-      }
-    }
-    else
-      FOUR_C_THROW("Wrong element type!");
-
-    return true;
-  };
-
-  /*----------------------------------------------------------------------*
-   |  Check mapping                                            farah 06/14|
-   *----------------------------------------------------------------------*/
-  template <Core::FE::CellType distype>
-  bool check_mapping(Core::Elements::Element& ele, double* xi)
-  {
-    // check node projection
-    double tol = 1e-5;
-    if (distype == Core::FE::CellType::hex8 || distype == Core::FE::CellType::hex20 ||
-        distype == Core::FE::CellType::hex27)
-    {
-      if (xi[0] < -1.0 - tol || xi[1] < -1.0 - tol || xi[2] < -1.0 - tol || xi[0] > 1.0 + tol ||
-          xi[1] > 1.0 + tol || xi[2] > 1.0 + tol)
-      {
-        return false;
-      }
-    }
-    else if (distype == Core::FE::CellType::pyramid5)
-    {
-      if (xi[2] < 0.0 - tol || -xi[0] + xi[2] > 1.0 + tol || xi[0] + xi[2] > 1.0 + tol ||
-          -xi[1] + xi[2] > 1.0 + tol || xi[1] + xi[2] > 1.0 + tol)
-      {
-        return false;
-      }
-    }
-    else if (distype == Core::FE::CellType::tet4 || distype == Core::FE::CellType::tet10)
-    {
-      if (xi[0] < 0.0 - tol || xi[1] < 0.0 - tol || xi[2] < 0.0 - tol ||
-          (xi[0] + xi[1] + xi[2]) > 1.0 + tol)
-      {
-        return false;
-      }
-    }
-    else if (distype == Core::FE::CellType::quad4 || distype == Core::FE::CellType::quad8 ||
-             distype == Core::FE::CellType::quad9)
-    {
-      if (xi[0] < -1.0 - tol || xi[1] < -1.0 - tol || xi[0] > 1.0 + tol || xi[1] > 1.0 + tol)
-      {
-        return false;
-      }
-    }
-    else if (distype == Core::FE::CellType::tri3 || distype == Core::FE::CellType::tri6)
-    {
-      if (xi[0] < -tol || xi[1] < -tol || xi[0] > 1.0 + tol || xi[1] > 1.0 + tol ||
-          xi[0] + xi[1] > 1.0 + 2 * tol)
-      {
-        return false;
-      }
-    }
-    else
-    {
-      FOUR_C_THROW("ERROR: Wrong element type!");
-    }
-
-    return true;
-  }
-
   //===================================
   template <Core::FE::CellType distype_source, Core::FE::CellType distype_target>
   bool vol_mortar_ele_based_gp(Core::Elements::Element& source_ele,
       Core::Elements::Element* target_ele, std::vector<int>& foundeles, int& found, int& gpid,
-      double& jac, double& wgt, double& gpdist, double* Axi, double* AuxXi, double* globgp,
-      DualQuad& dq, Shapefcn& shape, Core::LinAlg::SparseMatrix& dmatrix_A,
-      Core::LinAlg::SparseMatrix& mmatrix_A, const Core::FE::Discretization& Adis,
-      const Core::FE::Discretization& Bdis, int dofseta, int dofsetb,
-      const Core::LinAlg::Map& PAB_dofrowmap, const Core::LinAlg::Map& PAB_dofcolmap);
+      double& jac, double& wgt, double& gpdist,
+      const Core::LinAlg::Matrix<Core::FE::dim<distype_source>, 1>& Axi,
+      Core::LinAlg::Matrix<3, 1>& AuxXi, const Core::LinAlg::Matrix<3, 1>& globgp, DualQuad& dq,
+      Shapefcn& shape, Core::LinAlg::SparseMatrix& dmatrix_A, Core::LinAlg::SparseMatrix& mmatrix_A,
+      const Core::FE::Discretization& Adis, const Core::FE::Discretization& Bdis, int dofseta,
+      int dofsetb, const Core::LinAlg::Map& PAB_dofrowmap, const Core::LinAlg::Map& PAB_dofcolmap);
 
   // evaluation of nts approach
   template <Core::FE::CellType distype>
   bool cons_interpolator_eval(Core::Nodes::Node* node, Core::Elements::Element* ele,
       Core::LinAlg::SparseMatrix& pmatrix, const Core::FE::Discretization& nodediscret,
       const Core::FE::Discretization& elediscret, std::vector<int>& foundeles, int& found,
-      int& eleid, double& dist, double* AuxXi, double* nodepos, std::pair<int, int>& dofset,
+      int& eleid, double& dist, Core::LinAlg::Matrix<3, 1>& AuxXi,
+      const Core::LinAlg::Matrix<3, 1>& nodepos, std::pair<int, int>& dofset,
       const Core::LinAlg::Map& P_dofrowmap, const Core::LinAlg::Map& P_dofcolmap);
 
   //===================================
