@@ -184,7 +184,6 @@ int Discret::Elements::Transport::evaluate(Teuchos::ParameterList& params,
     case ScaTra::Action::micro_scale_set_time:
     case ScaTra::Action::calc_heteroreac_mat_and_rhs:
     case ScaTra::Action::calc_mass_matrix:
-    case ScaTra::Action::transform_real_to_reference_point:
     case ScaTra::Action::evaluate_field_in_point:
     {
       return ScaTraFactory::provide_impl(

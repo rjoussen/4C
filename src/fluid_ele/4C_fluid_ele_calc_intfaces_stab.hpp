@@ -240,14 +240,6 @@ namespace Discret
           bool use2ndderiv = false  ///< flag to use 2nd order derivatives
       );
 
-      //! evaluate shape functions and derivatives at integr. point
-      double eval_shape_func_and_derivs_at_int_point(
-          Core::FE::GaussIntegration::iterator& iquad,  ///< actual integration point
-          int master_eid,                               ///< master parent element
-          int slave_eid,                                ///< slave parent element
-          bool use2ndderiv = false                      ///< flag to use 2nd order derivatives
-      );
-
       //! evaluate velocity and pressure and derivatives at integr. point
       void eval_vel_pres_and_derivs_at_int_point(
           bool use2ndderiv,  ///< flag to use 2nd order derivatives

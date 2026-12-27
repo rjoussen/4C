@@ -92,9 +92,7 @@ namespace ScaTra
     set_initial_field,              ///< set initial field for hdg
     set_material_internal_state,    ///< set material internal state (for restart for example),
     time_update_material,           ///< time update for materials
-    transform_real_to_reference_point,  ///< gets a point in real coordinates and returns reference
-                                        ///< coordinates
-    update_interior_variables           ///< update interior variables for hdg
+    update_interior_variables       ///< update interior variables for hdg
   };
 
 
