@@ -279,7 +279,7 @@ void Coupling::VolMortar::VolMortarIntegratorEleBased<distype_source>::integrate
 
     // quantities for eval. outside gp
     double gpdist = 1.0e12;
-    int gpid = 0;
+    int gpid = -1;  // no converged candidate yet
     double AuxXi[3] = {0.0, 0.0, 0.0};
 
     // evaluate the integration cell Jacobian
@@ -463,7 +463,7 @@ bool Coupling::VolMortar::vol_mortar_ele_based_gp(Core::Elements::Element& sourc
 
   // save distance of gp
   double l = sqrt(Bxi[0] * Bxi[0] + Bxi[1] * Bxi[1] + Bxi[2] * Bxi[2]);
-  if (l < gpdist)
+  if (converged and l < gpdist)
   {
     gpdist = l;
     gpid = foundeles[found];
@@ -473,13 +473,17 @@ bool Coupling::VolMortar::vol_mortar_ele_based_gp(Core::Elements::Element& sourc
   }
 
   // Check parameter space mapping
-  bool proj = check_mapping<distype_source, distype_target>(source_ele, *target_ele, Axi, Bxi);
+  bool proj = converged and
+              check_mapping<distype_source, distype_target>(source_ele, *target_ele, Axi, Bxi);
 
   // if gp outside continue or eval nearest gp
   if (!proj and (found != ((int)foundeles.size() - 1)))
     return false;
   else if (!proj and found == ((int)foundeles.size() - 1))
   {
+    // Gauss point outside of the other discretization: skip, as without candidates
+    if (gpid < 0) return true;
+
     Bxi[0] = AuxXi[0];
     Bxi[1] = AuxXi[1];
     Bxi[2] = AuxXi[2];
@@ -1243,7 +1247,7 @@ void Coupling::VolMortar::VolMortarIntegrator<distype_source,
 
     // quantities for eval. outside gp
     double gpdist = 1.0e12;
-    int gpid = 0;
+    int gpid = -1;  // no converged candidate yet
     std::array<double, 3> AuxXi = {0.0, 0.0, 0.0};
 
     // evaluate the integration cell Jacobian
@@ -1269,7 +1273,7 @@ void Coupling::VolMortar::VolMortarIntegrator<distype_source,
 
       // save distance of gp
       double l = sqrt(Bxi[0] * Bxi[0] + Bxi[1] * Bxi[1] + Bxi[2] * Bxi[2]);
-      if (l < gpdist)
+      if (converged and l < gpdist)
       {
         gpdist = l;
         gpid = foundeles[found];
@@ -1279,13 +1283,16 @@ void Coupling::VolMortar::VolMortarIntegrator<distype_source,
       }
 
       // Check parameter space mapping
-      bool proj = check_mapping_3d(Aele, *Bele, Axi, Bxi);
+      bool proj = converged and check_mapping_3d(Aele, *Bele, Axi, Bxi);
 
       // if gp outside continue or eval nearest gp
       if (!proj and (found != ((int)foundeles.size() - 1)))
         continue;
       else if (!proj and found == ((int)foundeles.size() - 1))
       {
+        // Gauss point outside of the other discretization: skip, as without candidates
+        if (gpid < 0) continue;
+
         Bxi[0] = AuxXi[0];
         Bxi[1] = AuxXi[1];
         Bxi[2] = AuxXi[2];
@@ -1367,7 +1374,7 @@ void Coupling::VolMortar::VolMortarIntegrator<distype_source,
 
     // quantities for eval. outside gp
     double gpdist = 1.0e12;
-    int gpid = 0;
+    int gpid = -1;  // no converged candidate yet
     double AuxXi[3] = {0.0, 0.0, 0.0};
 
     // evaluate the integration cell Jacobian
@@ -1393,7 +1400,7 @@ void Coupling::VolMortar::VolMortarIntegrator<distype_source,
 
       // save distance of gp
       double l = sqrt(Axi[0] * Axi[0] + Axi[1] * Axi[1] + Axi[2] * Axi[2]);
-      if (l < gpdist)
+      if (converged and l < gpdist)
       {
         gpdist = l;
         gpid = foundeles[found];
@@ -1403,13 +1410,16 @@ void Coupling::VolMortar::VolMortarIntegrator<distype_source,
       }
 
       // Check parameter space mapping
-      bool proj = check_mapping_3d(*Aele, Bele, Axi, Bxi);
+      bool proj = converged and check_mapping_3d(*Aele, Bele, Axi, Bxi);
 
       // if gp outside continue or eval nearest gp
       if (!proj and (found != ((int)foundeles.size() - 1)))
         continue;
       else if (!proj and found == ((int)foundeles.size() - 1))
       {
+        // Gauss point outside of the other discretization: skip, as without candidates
+        if (gpid < 0) continue;
+
         Axi[0] = AuxXi[0];
         Axi[1] = AuxXi[1];
         Axi[2] = AuxXi[2];
@@ -1884,7 +1894,7 @@ void Coupling::VolMortar::ConsInterpolator::interpolate(Core::Nodes::Node* node,
     nodepos[2] = 0.0;
 
   double dist = 1.0e12;
-  int eleid = 0;
+  int eleid = -1;  // no converged candidate yet
   double AuxXi[3] = {0.0, 0.0, 0.0};
 
   // element loop (brute force)
@@ -2020,7 +2030,7 @@ bool Coupling::VolMortar::cons_interpolator_eval(Core::Nodes::Node* node,
 
   // save distance of gp
   double l = sqrt(xi[0] * xi[0] + xi[1] * xi[1] + xi[2] * xi[2]);
-  if (l < dist)
+  if (converged and l < dist)
   {
     dist = l;
     eleid = foundeles[found];
@@ -2030,7 +2040,7 @@ bool Coupling::VolMortar::cons_interpolator_eval(Core::Nodes::Node* node,
   }
 
   // Check parameter space mapping
-  bool proj = check_mapping<distype>(*ele, xi);
+  bool proj = converged and check_mapping<distype>(*ele, xi);
 
   // if node outside --> continue or eval nearest gp
   if (!proj and found != ((int)foundeles.size() - 1))
@@ -2039,6 +2049,9 @@ bool Coupling::VolMortar::cons_interpolator_eval(Core::Nodes::Node* node,
   }
   else if (!proj and found == ((int)foundeles.size() - 1))
   {
+    // node outside of the other discretization: no row, as without candidates
+    if (eleid < 0) return true;
+
     xi[0] = AuxXi[0];
     xi[1] = AuxXi[1];
     xi[2] = AuxXi[2];
