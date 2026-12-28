@@ -13,6 +13,7 @@
 #include "4C_fem_general_utils_local_connectivity_matrices.hpp"
 
 #include <cmath>
+#include <span>
 #include <type_traits>
 
 FOUR_C_NAMESPACE_OPEN
@@ -3203,6 +3204,33 @@ namespace Core::FE
   constexpr void shape_function(const VectorType1& xsi, VectorType2& f)
   {
     shape_function_dim<VectorType1, VectorType2, Core::FE::dim<distype>>(xsi, f, distype);
+  }
+
+  /*!
+   * @brief shape_function() for a cell type given at runtime
+   *
+   * @param distype Cell type
+   * @param xi Point in parameter space (at least as many coordinates as the dimension of the cell)
+   * @param f Values of the shape functions (at least as many as nodes)
+   */
+  inline void shape_function(
+      const Core::FE::CellType distype, std::span<const double> xi, std::span<double> f)
+  {
+    switch (Core::FE::get_dimension(distype))
+    {
+      case 1:
+        shape_function_1d(f, xi[0], distype);
+        break;
+      case 2:
+        shape_function_2d(f, xi[0], xi[1], distype);
+        break;
+      case 3:
+        shape_function_3d(f, xi[0], xi[1], xi[2], distype);
+        break;
+      default:
+        FOUR_C_THROW("Shape functions of cell type {} are not implemented.",
+            Core::FE::cell_type_to_string(distype));
+    }
   }
 
   /*!

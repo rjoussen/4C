@@ -147,7 +147,7 @@ RESULT DESCRIPTION:
       DIS: "scatra"
       NODE: 71776
       QUANTITY: "phi"
-      VALUE: 1.0004488562271252
+      VALUE: 1.0004483180736
       TOLERANCE: 1e-10
   - SCATRA:
       DIS: "scatra"
@@ -159,19 +159,19 @@ RESULT DESCRIPTION:
       DIS: "scatra"
       NODE: 71776
       QUANTITY: "phi3"
-      VALUE: -5.1058928058733004e-05
+      VALUE: -5.105848035244827e-05
       TOLERANCE: 1e-10
   - SCATRA:
       DIS: "scatra"
       NODE: 71776
       QUANTITY: "phi4"
-      VALUE: 6.370498316872762e-05
+      VALUE: 6.37048129154923e-05
       TOLERANCE: 1e-10
   - SCATRA:
       DIS: "scatra"
       NODE: 71776
       QUANTITY: "phi5"
-      VALUE: 0.0007052894610154912
+      VALUE: 0.0007052887185455473
       TOLERANCE: 1e-10
   - SCATRA:
       DIS: "scatra"

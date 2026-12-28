@@ -16,8 +16,12 @@
 #include "4C_cut_volumecell.hpp"
 #include "4C_fem_discretization.hpp"
 #include "4C_fem_dofset_predefineddofnumber.hpp"
+#include "4C_fem_general_utils_fem_shapefunctions.hpp"
+#include "4C_fem_general_utils_local_connectivity_matrices.hpp"
 #include "4C_fem_geometry_convex_hull.hpp"
 #include "4C_fem_geometry_element_coordtrafo.hpp"
+#include "4C_fem_geometry_evaluate_at_points.hpp"
+#include "4C_fem_geometry_position_array.hpp"
 #include "4C_fem_geometry_searchtree.hpp"
 #include "4C_fem_geometry_searchtree_service.hpp"
 #include "4C_linalg_mapextractor.hpp"
@@ -35,7 +39,97 @@
 
 #include <Teuchos_Time.hpp>
 
+#include <variant>
+
 FOUR_C_NAMESPACE_OPEN
+
+namespace
+{
+  //! largest parameter space violation of nodes outside of all elements, which are interpolated
+  //! in the nearest one
+  constexpr double consistent_interpolation_max_violation = 1.0;
+
+  //! Entry of the interpolation matrix in the row of a dof of a point, from an element node
+  struct InterpolationEntry
+  {
+    //! index of the dof at the point and at the element node
+    int dof_index;
+    //! coupled dof of the element node
+    int column;
+    //! shape function value of the element node
+    double weight;
+  };
+
+  /*!
+   * @brief Assemble the consistent interpolation of the owned nodes of one discretization in the
+   * elements of another
+   *
+   * A node outside of all elements beyond the maximum violation gets no row. Collective.
+   *
+   * @param node_dis Discretization of the nodes (rows)
+   * @param element_dis Discretization of the elements (columns)
+   * @param dofset Dof sets of the rows and columns
+   * @param row_dofs Coupled row dofs of this processor
+   * @param column_dofs Coupled column dofs of this processor
+   * @param p Interpolation matrix
+   */
+  void assemble_consistent_interpolation(const Core::FE::Discretization& node_dis,
+      const Core::FE::Discretization& element_dis, const std::pair<int, int>& dofset,
+      const Core::LinAlg::Map& row_dofs, const Core::LinAlg::Map& column_dofs,
+      Core::LinAlg::SparseMatrix& p)
+  {
+    std::vector<const Core::Nodes::Node*> nodes;
+    std::vector<Core::Geo::PointToEvaluate<>> points;
+    for (auto node : node_dis.my_row_node_range())
+    {
+      nodes.push_back(node.user_node());
+      points.push_back({.position = Core::Geo::node_position(*node.user_node())});
+    }
+
+    const auto interpolation_entries = [&](const Core::Elements::Element& element,
+                                           const Core::LinAlg::Matrix<3, 1>& xi,
+                                           const Core::LinAlg::Matrix<3, 1>&)
+    {
+      std::vector<double> shape_values(element.num_node());
+      Core::FE::shape_function(element.shape(), std::span(xi.data(), 3), shape_values);
+
+      std::vector<InterpolationEntry> result;
+      for (int k = 0; k < element.num_node(); ++k)
+      {
+        const std::vector<int> dofs = element_dis.dof(dofset.second, element.nodes()[k]);
+        for (std::size_t j = 0; j < dofs.size(); ++j)
+          if (column_dofs.my_gid(dofs[j]))
+            result.push_back(
+                {.dof_index = static_cast<int>(j), .column = dofs[j], .weight = shape_values[k]});
+      }
+      return result;
+    };
+
+    // only 2D and 3D cells contain points (e.g., not lines among volumes)
+    const auto contains_points = [](const Core::Elements::Element& element, const std::monostate&)
+    { return Core::FE::get_dimension(element.shape()) >= 2; };
+
+    const std::vector<std::optional<std::vector<InterpolationEntry>>> interpolations =
+        Core::Geo::evaluate_at_points(element_dis, points, Core::Geo::node_position,
+            interpolation_entries, consistent_interpolation_max_violation, contains_points);
+
+    for (std::size_t n = 0; n < nodes.size(); ++n)
+    {
+      if (!interpolations[n]) continue;
+
+      const std::vector<int> rows = node_dis.dof(dofset.first, nodes[n]);
+      for (const InterpolationEntry& entry : *interpolations[n])
+      {
+        // further dofs of the element nodes are not coupled
+        if (entry.dof_index >= static_cast<int>(rows.size())) continue;
+
+        const int row = rows[entry.dof_index];
+        if (row_dofs.my_gid(row)) p.assemble(entry.weight, row, entry.column);
+      }
+    }
+  }
+
+}  // namespace
 
 /*----------------------------------------------------------------------*
  |  ctor (public)                                            farah 10/13|
@@ -712,42 +806,12 @@ void Coupling::VolMortar::VolMortarCoupl::evaluate_consistent_interpolation()
   p21_ = std::make_shared<Core::LinAlg::SparseMatrix>(*p21_dofrowmap_, 100);
 
   /***********************************************************
-   * create search tree and current dops                     *
-   ***********************************************************/
-  std::shared_ptr<Core::Geo::SearchTree> SearchTreeA = init_search(dis1_);
-  std::shared_ptr<Core::Geo::SearchTree> SearchTreeB = init_search(dis2_);
-  std::map<int, Core::LinAlg::Matrix<9, 2>> CurrentDOPsA = calc_background_dops(dis1_);
-  std::map<int, Core::LinAlg::Matrix<9, 2>> CurrentDOPsB = calc_background_dops(dis2_);
-
-  /***********************************************************
    * Create P operators                                      *
    ***********************************************************/
-  for (int i = 0; i < dis1_->num_my_col_nodes(); ++i)
-  {
-    // 1 map node into bele
-    int gid = dis1_->node_col_map()->gid(i);
-    Core::Nodes::Node* anode = dis1_->g_node(gid);
-
-    // get found elements from other discr.
-    std::vector<int> found =
-        search(*anode->adjacent_elements()[0].user_element(), SearchTreeB, CurrentDOPsB);
-
-    assemble_consistent_interpolation_p12(anode, found);
-  }  // end node loop
-
-  //================================================
-  for (int i = 0; i < dis2_->num_my_col_nodes(); ++i)
-  {
-    // 1 map node into bele
-    int gid = dis2_->node_col_map()->gid(i);
-    Core::Nodes::Node* bnode = dis2_->g_node(gid);
-
-    // get found elements from other discr.
-    std::vector<int> found =
-        search(*bnode->adjacent_elements()[0].user_element(), SearchTreeA, CurrentDOPsA);
-
-    assemble_consistent_interpolation_p21(bnode, found);
-  }  // end node loop
+  assemble_consistent_interpolation(
+      *dis1_, *dis2_, dofset12_, *p12_dofrowmap_, *p12_dofcolmap_, *p12_);
+  assemble_consistent_interpolation(
+      *dis2_, *dis1_, dofset21_, *p21_dofrowmap_, *p21_dofcolmap_, *p21_);
 
   /***********************************************************
    * Complete                                                *
@@ -2841,28 +2905,6 @@ void Coupling::VolMortar::VolMortarCoupl::integrate_3d_ele_based_b_dis_mesh_init
       break;
     }
   }
-}
-
-/*----------------------------------------------------------------------*
- |  Assemble p matrix for cons. interpolation approach       farah 06/14|
- *----------------------------------------------------------------------*/
-void Coupling::VolMortar::VolMortarCoupl::assemble_consistent_interpolation_p12(
-    Core::Nodes::Node* node, std::vector<int>& foundeles)
-{
-  static ConsInterpolator interpolator;
-  interpolator.interpolate(
-      node, *p12_, *dis1_, *dis2_, foundeles, dofset12_, *p12_dofrowmap_, *p12_dofcolmap_);
-}
-
-/*----------------------------------------------------------------------*
- |  Assemble p matrix for cons. interpolation approach       farah 06/14|
- *----------------------------------------------------------------------*/
-void Coupling::VolMortar::VolMortarCoupl::assemble_consistent_interpolation_p21(
-    Core::Nodes::Node* node, std::vector<int>& foundeles)
-{
-  static ConsInterpolator interpolator;
-  interpolator.interpolate(
-      node, *p21_, *dis2_, *dis1_, foundeles, dofset21_, *p21_dofrowmap_, *p21_dofcolmap_);
 }
 
 /*----------------------------------------------------------------------*

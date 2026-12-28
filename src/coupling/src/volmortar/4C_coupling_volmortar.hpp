@@ -162,20 +162,6 @@ namespace Coupling::VolMortar
 
    private:
     /*!
-     \brief Assemble p matrix for cons. interpolation approach
-
-     */
-    virtual void assemble_consistent_interpolation_p12(
-        Core::Nodes::Node* node, std::vector<int>& foundeles);
-
-    /*!
-     \brief Assemble p matrix for cons. interpolation approach
-
-     */
-    virtual void assemble_consistent_interpolation_p21(
-        Core::Nodes::Node* node, std::vector<int>& foundeles);
-
-    /*!
      \brief get auxiliary plane normal (2D)
 
      */

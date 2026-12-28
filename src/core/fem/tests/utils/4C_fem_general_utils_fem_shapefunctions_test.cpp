@@ -11,6 +11,7 @@
 
 #include <array>
 #include <utility>
+#include <vector>
 
 namespace
 {
@@ -175,6 +176,27 @@ namespace
           dddN, r_i, ele_length, Core::FE::CellType::line2);
       for (std::size_t i = 0; i < dddN_ref.size(); ++i) EXPECT_NEAR(dddN(i), dddN_ref[i], 1e-12);
     }
+  }
+
+  //! the shape functions of a cell type at runtime equal those of the cell type at compile time
+  template <Core::FE::CellType celltype>
+  void expect_runtime_shape_functions_equal(const std::vector<double>& xi)
+  {
+    constexpr int num_nodes = Core::FE::num_nodes(celltype);
+    Core::LinAlg::Matrix<num_nodes, 1> expected;
+    Core::FE::shape_function<celltype>(
+        Core::LinAlg::Matrix<Core::FE::dim<celltype>, 1>(xi.data()), expected);
+
+    std::vector<double> values(num_nodes);
+    Core::FE::shape_function(celltype, xi, values);
+    for (int i = 0; i < num_nodes; ++i) EXPECT_DOUBLE_EQ(values[i], expected(i));
+  }
+
+  TEST(ElementShapeFunctionsTest, TestCellTypeAtRuntime)
+  {
+    expect_runtime_shape_functions_equal<Core::FE::CellType::line3>({0.3});
+    expect_runtime_shape_functions_equal<Core::FE::CellType::quad4>({0.3, -0.6});
+    expect_runtime_shape_functions_equal<Core::FE::CellType::tet10>({0.01, 0.25, 0.115});
   }
 
 }  // namespace

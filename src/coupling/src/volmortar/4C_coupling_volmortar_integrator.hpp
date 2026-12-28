@@ -188,36 +188,6 @@ namespace Coupling::VolMortar
       const Core::FE::Discretization& Adis, const Core::FE::Discretization& Bdis, int dofseta,
       int dofsetb, const Core::LinAlg::Map& PAB_dofrowmap, const Core::LinAlg::Map& PAB_dofcolmap);
 
-  // evaluation of nts approach
-  template <Core::FE::CellType distype>
-  bool cons_interpolator_eval(Core::Nodes::Node* node, Core::Elements::Element* ele,
-      Core::LinAlg::SparseMatrix& pmatrix, const Core::FE::Discretization& nodediscret,
-      const Core::FE::Discretization& elediscret, std::vector<int>& foundeles, int& found,
-      int& eleid, double& dist, Core::LinAlg::Matrix<3, 1>& AuxXi,
-      const Core::LinAlg::Matrix<3, 1>& nodepos, std::pair<int, int>& dofset,
-      const Core::LinAlg::Map& P_dofrowmap, const Core::LinAlg::Map& P_dofcolmap);
-
-  //===================================
-  // Alternative to VolMortar coupling:
-  class ConsInterpolator
-  {
-   public:
-    // constructor
-    ConsInterpolator();
-
-    // destructor
-    virtual ~ConsInterpolator() = default;
-
-    /*!
-    \brief interpolation functionality
-
-    */
-    void interpolate(Core::Nodes::Node* node, Core::LinAlg::SparseMatrix& pmatrix_,
-        const Core::FE::Discretization& nodediscret, const Core::FE::Discretization& elediscret,
-        std::vector<int>& foundeles, std::pair<int, int>& dofset,
-        const Core::LinAlg::Map& P_dofrowmap, const Core::LinAlg::Map& P_dofcolmap);
-  };
-
 }  // namespace Coupling::VolMortar
 
 FOUR_C_NAMESPACE_CLOSE
